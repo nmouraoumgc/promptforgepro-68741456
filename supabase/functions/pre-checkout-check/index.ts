@@ -29,7 +29,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const PRICE_FOR_INTENT: Record<string, string> = { pro_normal: 'pro_monthly', pro_annual: 'pro_annual', premium: 'premium_one_time' };
 
 // deno-lint-ignore no-explicit-any
-type Admin = any;
+type Admin = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 // Failed payments in the last 24h for an account and for an IP hash. Sources: webhook-confirmed
 // failed attempts (checkout_attempts.status=failed), Paddle.js failure events (checkout_events) and
@@ -37,7 +37,7 @@ type Admin = any;
 // Paddle payment attempt from the transaction.payment_failed webhook). Sources overlap (the same
 // failure can be reported by the browser and the webhook), so each scope takes the max per source.
 async function failureCounts(admin: Admin, userId: string, hash: string | null, since: string) {
-  const cnt = (q: any) => q.then((r: any) => r.count ?? 0);
+  const cnt = (q: PromiseLike<{ count: number | null }>) => Promise.resolve(q).then((r) => r.count ?? 0);
   const pf = () => admin.from('payment_failures').select('id', { count: 'exact', head: true }).gte('created_at', since);
   const [att, ev, pfClient, pfHook, ipClient, ipHook] = await Promise.all([
     cnt(admin.from('checkout_attempts').select('id', { count: 'exact', head: true })
@@ -202,7 +202,9 @@ Deno.serve(async (req) => {
         } catch { /* ignore */ }
       }
 
-      let discount: any, priceId: string;
+      // Paddle REST discount object (untyped external JSON).
+      // deno-lint-ignore no-explicit-any
+      let discount: any, priceId: string; // eslint-disable-line @typescript-eslint/no-explicit-any
       try {
         const [d, p] = await Promise.all([
           paddleJson(environment, `/discounts?code=${encodeURIComponent(discountCode)}&status=active`),

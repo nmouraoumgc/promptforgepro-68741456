@@ -8,6 +8,8 @@ const clientToken = import.meta.env.VITE_PAYMENTS_CLIENT_TOKEN as string | undef
 
 declare global {
   interface Window {
+    // Paddle.js ships no types; this legacy checkout is being replaced by Creem.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     Paddle: any;
   }
 }
@@ -83,6 +85,7 @@ async function reportPaymentFailure(attemptId: string | null, transactionId: str
   }
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function handlePaddleEvent(event: any) {
   try {
     const name: string | undefined = event?.name ?? event?.type;
@@ -97,6 +100,8 @@ export function handlePaddleEvent(event: any) {
       void reportPaymentFailure(attemptId, str(d?.transaction_id, 64), errText ? errText.slice(0, 200) : null);
     }
     void supabase
+      // log_checkout_event is not in the generated Supabase types.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .rpc("log_checkout_event" as any, {
         _event: name,
         _attempt_id: attemptId,
@@ -104,6 +109,7 @@ export function handlePaddleEvent(event: any) {
         _country: str(d?.customer?.address?.country_code, 2),
         _payment_method: str(d?.payment?.method_details?.type, 32),
         _error: errText,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       } as any)
       .then(({ error }) => {
         if (error) console.warn("checkout event log failed", error.message);

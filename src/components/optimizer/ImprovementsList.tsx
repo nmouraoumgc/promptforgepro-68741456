@@ -55,7 +55,7 @@ export default function ImprovementsList({ originalPrompt, optimizedPrompt, impr
         </div>
 
         {/* View toggle */}
-        <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as any)} className="w-full">
+        <Tabs value={viewMode} onValueChange={(v) => setViewMode(v as typeof viewMode)} className="w-full">
           <TabsList className="grid w-full grid-cols-3">
             <TabsTrigger value="original" className="text-xs gap-1">
               <EyeOff className="h-3 w-3" />

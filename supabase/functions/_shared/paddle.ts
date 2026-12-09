@@ -83,7 +83,7 @@ const ALIAS_BY_PADDLE_ID: Record<string, string> = Object.fromEntries(
 
 /** Logical external id of a Paddle price object (SDK camelCase or REST snake_case). */
 // deno-lint-ignore no-explicit-any
-export function priceExternalIdOf(price: any): string | null {
+export function priceExternalIdOf(price: any): string | null { // eslint-disable-line @typescript-eslint/no-explicit-any
   return price?.importMeta?.externalId ?? price?.import_meta?.external_id ??
     price?.customData?.external_id ?? price?.custom_data?.external_id ??
     (typeof price?.id === 'string' ? ALIAS_BY_PADDLE_ID[price.id] : undefined) ?? null;

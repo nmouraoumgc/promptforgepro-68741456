@@ -175,7 +175,8 @@ export function PromoCodeDialog({
               <Label>{isEnglish ? 'Discount type' : 'Tipo de Desconto'}</Label>
               <Select
                 value={formData.discount_type}
-                onValueChange={(value: any) => {
+                onValueChange={(v) => {
+                  const value = v as typeof formData.discount_type;
                   const defaultPlans =
                     value === 'free_days' ? ['pro'] : ['pro', 'premium'];
                   setFormData({

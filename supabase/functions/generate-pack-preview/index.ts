@@ -173,7 +173,7 @@ serve(async (req) => {
       .filter((line: string) => line.length > 0)
       .map((line: string) => {
         // Remove numbering (e.g., "1.", "1)", "1-", etc.)
-        return line.replace(/^\d+[\.\)\-\:]\s*/, '').replace(/^[-•]\s+/, '').replace(/^"(.*)"$/, '$1').trim();
+        return line.replace(/^\d+[.)\-:]\s*/, '').replace(/^[-•]\s+/, '').replace(/^"(.*)"$/, '$1').trim();
       })
       .filter((line: string) => line.length > 0);
 
