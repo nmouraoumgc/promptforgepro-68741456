@@ -1,18 +1,18 @@
-// Pure computation of admin revenue metrics from raw Paddle API objects (no Deno/Node deps, unit-testable).
-// Amounts are in minor units (cents) per currency. Nothing here ever touches secrets.
+// Pure computation of admin revenue metrics from raw Creem API objects (no Deno/Node deps, unit-testable).
+// Amounts are in minor units (cents) per currency. Nothing here ever touches secrets or personal data.
 
 export type Money = Record<string, number>; // currency -> cents
 
 export interface AdminMetrics {
   generated_at: string;
-  mrr_paid: Money;            // active subs whose latest completed charge was > 0, normalised to monthly
+  mrr_paid: Money;            // active subs whose last transaction was > 0, normalised to monthly
   mrr_paid_subs: number;
-  mrr_forecast: Money;        // active subs with a non-zero recurring price and no scheduled cancel/pause
+  mrr_forecast: Money;        // active subs at list price, without a scheduled cancel
   mrr_forecast_subs: number;
-  active_subs: number;        // every active/trialing/past_due sub in Paddle (incl. 0-charge ones)
-  zero_charge_active_subs: number; // active subs that have never been charged (e.g. 100% first-month codes)
-  revenue_month: Money;       // gross completed transactions billed this calendar month (UTC)
-  revenue_month_net: Money;   // minus approved refunds/chargebacks created this month
+  active_subs: number;        // every active/trialing/past_due/scheduled_cancel sub in Creem
+  zero_charge_active_subs: number; // active subs whose last transaction was 0 (e.g. 100% codes)
+  revenue_month: Money;       // gross paid transactions created this calendar month (UTC)
+  revenue_month_net: Money;   // minus refunded/charged-back amounts of those transactions
   paid_txns_month: number;
   free_txns_month: number;
   revenue_30d: Money;
@@ -22,11 +22,11 @@ export interface AdminMetrics {
   paid_txns_all_time: number;
   refunds_chargebacks_all_time: Money;
   refunds_chargebacks_count: number;
-  paying_user_ids: string[];  // supabase user ids (customData.userId) currently paying
+  paying_user_ids: string[];  // supabase user ids currently paying
   revenue_by_month: { month: string; amounts: Money }[]; // last 6 months, gross
-  recent_paid: { id: string; billed_at: string; currency: string; total: number; origin: string; user_id: string | null }[];
-  completed_txns_all_time: number; // completed incl. 0-value ones
-  paid_txns: PaidTxn[];           // every completed transaction with value > 0 (newest first, max 200)
+  recent_paid: { id: string; billed_at: string; currency: string; total: number; origin: TxnOrigin; user_id: string | null }[];
+  completed_txns_all_time: number; // settled incl. 0-value ones
+  paid_txns: PaidTxn[];           // every settled transaction with value > 0 (newest first, max 200)
   discounts: DiscountInfo[];
   discounts_active: number;
   discounts_total: number;
@@ -42,119 +42,143 @@ export function toSignupMonths(rows: Any[] | null | undefined): SignupMonth[] {
     .sort((a, b) => a.month.localeCompare(b.month));
 }
 
-export interface PaidTxn { id: string; billed_at: string; currency: string; total: number; refunded: number; origin: string; subscription_id: string | null; discount_code: string | null }
-export interface DiscountInfo { id: string; code: string | null; description: string | null; type: string; amount: string; currency: string | null; status: string; recur: boolean; times_used: number; usage_limit: number | null; expires_at: string | null; created_at: string }
+export type TxnOrigin = 'one_time' | 'subscription_new' | 'subscription_recurring';
+export interface PaidTxn { id: string; billed_at: string; currency: string; total: number; refunded: number; origin: TxnOrigin; subscription_id: string | null; discount_code: string | null; discount_amount: number }
+export interface DiscountInfo { id: string; code: string | null; description: string | null; type: string; amount: string; currency: string | null; status: string; recur: boolean; times_used: number | null; usage_limit: number | null; expires_at: string | null; created_at: string }
+
+/** Creem id -> Supabase user_id, built from our own tables (never from emails). */
+export interface CreemLinks {
+  bySubscription: Record<string, string>;
+  byCustomer: Record<string, string>;
+  byOrder: Record<string, string>;
+}
+export interface CreemInput { subs: Any[]; txns: Any[]; discounts: Any[]; products: Record<string, Any>; links: CreemLinks }
 
 const add = (m: Money, cur: string, v: number) => { if (v) m[cur] = (m[cur] ?? 0) + v; };
 const num = (v: unknown) => Number(v ?? 0) || 0;
 const monthKey = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+const idOf = (v: Any): string | null => (typeof v === 'string' ? v : v?.id ?? null);
 
-function monthlyFactor(cycle: { interval?: string; frequency?: number } | null | undefined): number {
-  if (!cycle?.interval) return 1;
-  const f = cycle.frequency || 1;
-  switch (cycle.interval) {
-    case 'day': return 30 / f;
-    case 'week': return 52 / 12 / f;
-    case 'month': return 1 / f;
-    case 'year': return 1 / (12 * f);
-    default: return 1;
-  }
+/** Creem timestamps arrive as Unix seconds, milliseconds or ISO strings. */
+export function toDate(v: unknown): Date {
+  if (typeof v === 'number') return new Date(v < 1e12 ? v * 1000 : v);
+  if (typeof v === 'string' && /^\d+$/.test(v)) return toDate(Number(v));
+  return new Date(String(v));
 }
 
-// deno-lint-ignore no-explicit-any
-type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
+const PERIOD_MONTHS: Record<string, number> = { 'every-month': 1, 'every-three-months': 3, 'every-six-months': 6, 'every-year': 12 };
 
-export function computeAdminMetrics(subs: Any[], txns: Any[], adjs: Any[], now = new Date(), discounts: Any[] = []): AdminMetrics {
-  const completed = txns.filter((t) => t.status === 'completed' || t.status === 'paid');
-  const txTotal = (t: Any) => num(t?.details?.totals?.grand_total ?? t?.details?.totals?.total);
-  const when = (t: Any) => new Date(t.billed_at ?? t.created_at);
+/** Months per billing cycle of a Creem product, or null for one-time products. */
+function cycleMonths(p: Any): number | null {
+  const count = num(p?.recurring_interval_count) || 1;
+  switch (p?.recurring_interval) {
+    case 'day': return count / 30;
+    case 'week': return (count * 12) / 52;
+    case 'month': return count;
+    case 'year': return count * 12;
+  }
+  return PERIOD_MONTHS[p?.billing_period] ?? null;
+}
+
+const SETTLED = new Set(['paid', 'refunded', 'partialRefund', 'chargedBack']);
+const ACTIVE = new Set(['active', 'trialing', 'past_due', 'scheduled_cancel']);
+
+export function computeAdminMetrics(input: CreemInput, now = new Date()): AdminMetrics {
+  const { subs, txns, discounts, products, links } = input;
   const startMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const since30 = new Date(now.getTime() - 30 * 86400000);
-
-  // latest completed transaction per subscription
-  const lastBySub = new Map<string, Any>();
-  for (const t of completed) {
-    if (!t.subscription_id) continue;
-    const prev = lastBySub.get(t.subscription_id);
-    if (!prev || when(t) > when(prev)) lastBySub.set(t.subscription_id, t);
-  }
 
   const m: AdminMetrics = {
     generated_at: now.toISOString(), mrr_paid: {}, mrr_paid_subs: 0, mrr_forecast: {}, mrr_forecast_subs: 0,
     active_subs: 0, zero_charge_active_subs: 0, revenue_month: {}, revenue_month_net: {}, paid_txns_month: 0,
     free_txns_month: 0, revenue_30d: {}, paid_txns_30d: 0, revenue_all_time: {}, revenue_all_time_net: {},
     paid_txns_all_time: 0, refunds_chargebacks_all_time: {}, refunds_chargebacks_count: 0, paying_user_ids: [],
-    revenue_by_month: [], recent_paid: [], completed_txns_all_time: completed.length, paid_txns: [],
+    revenue_by_month: [], recent_paid: [], completed_txns_all_time: 0, paid_txns: [],
     discounts: [], discounts_active: 0, discounts_total: 0, signups_by_month: [],
   };
-  const codeById = new Map<string, string | null>(discounts.map((d) => [d.id, d.code ?? null]));
   const paying = new Set<string>();
 
   for (const s of subs) {
-    if (!['active', 'trialing', 'past_due'].includes(s.status)) continue;
+    if (!ACTIVE.has(s.status)) continue;
     m.active_subs++;
-    const cur = s.currency_code;
-    const rec = s.recurring_transaction_details?.totals;
-    let recurring = rec ? num(rec.grand_total ?? rec.total) : 0;
-    if (!rec) for (const it of s.items ?? []) recurring += num(it?.price?.unit_price?.amount) * (it.quantity ?? 1);
-    if (s.discount && s.discount.type === 'percentage' && num(s.discount.amount) >= 100) recurring = 0;
-    const factor = monthlyFactor(s.billing_cycle ?? s.items?.[0]?.price?.billing_cycle);
-    const monthly = Math.round(recurring * factor);
-    const last = lastBySub.get(s.id);
-    const lastCharged = last ? txTotal(last) : 0;
-    if (lastCharged <= 0) m.zero_charge_active_subs++;
-    if (lastCharged > 0 && monthly > 0) {
-      add(m.mrr_paid, cur, monthly); m.mrr_paid_subs++;
-      const uid = s.custom_data?.userId; if (uid) paying.add(uid);
+    const product = products[idOf(s.product) ?? ''];
+    const months = cycleMonths(product);
+    const cur = product?.currency ?? s.last_transaction?.currency ?? 'EUR';
+    const lastPaid = num(s.last_transaction?.amount_paid);
+    if (lastPaid <= 0) m.zero_charge_active_subs++;
+    if (lastPaid > 0 && months) {
+      add(m.mrr_paid, cur, Math.round(lastPaid / months)); m.mrr_paid_subs++;
+      const uid = links.bySubscription[s.id] ?? links.byCustomer[idOf(s.customer) ?? ''];
+      if (uid) paying.add(uid);
     }
-    const sched = s.scheduled_change?.action;
-    if (monthly > 0 && sched !== 'cancel' && sched !== 'pause') { add(m.mrr_forecast, cur, monthly); m.mrr_forecast_subs++; }
+    const listMonthly = months ? Math.round(num(product?.price) / months) : 0;
+    if (listMonthly > 0 && s.status !== 'scheduled_cancel' && !s.canceled_at) {
+      add(m.mrr_forecast, cur, listMonthly); m.mrr_forecast_subs++;
+    }
   }
 
-  // refunds / chargebacks (approved) per transaction
-  const refundedTx = new Map<string, number>();
-  const adjMonth: Money = {};
-  for (const a of adjs) {
-    if (a.status !== 'approved' || !['refund', 'chargeback', 'chargeback_warning'].includes(a.action)) continue;
-    const v = num(a.totals?.total);
-    add(m.refunds_chargebacks_all_time, a.currency_code, v); m.refunds_chargebacks_count++;
-    refundedTx.set(a.transaction_id, (refundedTx.get(a.transaction_id) ?? 0) + v);
-    if (new Date(a.created_at) >= startMonth) add(adjMonth, a.currency_code, v);
+  const settled = txns.filter((t) => SETTLED.has(t.status));
+  m.completed_txns_all_time = settled.length;
+  // the oldest invoice of each subscription is the new sale; later ones are renewals
+  const firstBySub = new Map<string, Any>();
+  for (const t of settled) {
+    if (t.type !== 'invoice' || !t.subscription) continue;
+    const prev = firstBySub.get(t.subscription);
+    if (!prev || toDate(t.created_at) < toDate(prev.created_at)) firstBySub.set(t.subscription, t);
   }
 
-  const months: string[] = [];
-  for (let i = 5; i >= 0; i--) months.push(monthKey(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1))));
-  const byMonth = new Map<string, Money>(months.map((k) => [k, {}]));
+  const monthKeys: string[] = [];
+  for (let i = 5; i >= 0; i--) monthKeys.push(monthKey(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1))));
+  const byMonth = new Map<string, Money>(monthKeys.map((k) => [k, {}]));
+  const refundedMonth: Money = {};
 
-  for (const t of completed) {
-    const v = txTotal(t); const cur = t.currency_code; const d = when(t);
+  for (const t of settled) {
+    const v = num(t.amount_paid); const cur = t.currency ?? 'EUR'; const d = toDate(t.created_at);
     if (d >= startMonth) { if (v > 0) m.paid_txns_month++; else m.free_txns_month++; add(m.revenue_month, cur, v); }
     if (v <= 0) continue;
+    const refunded = Math.min(v, t.refunded_amount != null ? num(t.refunded_amount) : t.status === 'chargedBack' ? v : 0);
+    if (refunded > 0) {
+      m.refunds_chargebacks_count++; add(m.refunds_chargebacks_all_time, cur, refunded);
+      if (d >= startMonth) add(refundedMonth, cur, refunded);
+    }
     m.paid_txns_all_time++; add(m.revenue_all_time, cur, v);
     if (d >= since30) { m.paid_txns_30d++; add(m.revenue_30d, cur, v); }
     const bm = byMonth.get(monthKey(d)); if (bm) add(bm, cur, v);
-    // one-time (non-subscription) paid purchase in the last 30 days that was not refunded -> paying user
-    const uid = t.custom_data?.userId;
-    if (uid && !t.subscription_id && d >= since30 && (refundedTx.get(t.id) ?? 0) < v) paying.add(uid);
-    m.paid_txns.push({ id: t.id, billed_at: d.toISOString(), currency: cur, total: v, refunded: refundedTx.get(t.id) ?? 0, origin: t.origin,
-      subscription_id: t.subscription_id ?? null, discount_code: t.discount_id ? (codeById.get(t.discount_id) ?? t.discount_id) : null });
-    m.recent_paid.push({ id: t.id, billed_at: d.toISOString(), currency: cur, total: v, origin: t.origin, user_id: uid ?? null });
+    const origin: TxnOrigin = t.type === 'invoice' && t.subscription
+      ? (firstBySub.get(t.subscription)?.id === t.id ? 'subscription_new' : 'subscription_recurring')
+      : 'one_time';
+    const uid = (t.subscription ? links.bySubscription[t.subscription] : undefined)
+      ?? (t.order ? links.byOrder[idOf(t.order) ?? ''] : undefined)
+      ?? links.byCustomer[idOf(t.customer) ?? ''] ?? null;
+    // one-time (Packs) paid purchase in the last 30 days that was not fully refunded -> paying user
+    if (uid && origin === 'one_time' && d >= since30 && refunded < v) paying.add(uid);
+    m.paid_txns.push({ id: t.id, billed_at: d.toISOString(), currency: cur, total: v, refunded, origin,
+      subscription_id: t.subscription ?? null, discount_code: null, discount_amount: num(t.discount_amount) });
+    m.recent_paid.push({ id: t.id, billed_at: d.toISOString(), currency: cur, total: v, origin, user_id: uid });
   }
+
   m.paid_txns.sort((a, b) => b.billed_at.localeCompare(a.billed_at)); m.paid_txns = m.paid_txns.slice(0, 200);
-  m.discounts = discounts.map((d) => ({ id: d.id, code: d.code ?? null, description: d.description ?? null, type: d.type, amount: String(d.amount),
-    currency: d.currency_code ?? null, status: d.status, recur: !!d.recur, times_used: num(d.times_used), usage_limit: d.usage_limit ?? null,
-    expires_at: d.expires_at ?? null, created_at: d.created_at }))
-    .sort((a, b) => b.created_at.localeCompare(a.created_at));
-  m.discounts_total = m.discounts.length;
-  m.discounts_active = m.discounts.filter((d) => d.status === 'active' && (!d.expires_at || new Date(d.expires_at) > now)).length;
   m.recent_paid.sort((a, b) => b.billed_at.localeCompare(a.billed_at)); m.recent_paid = m.recent_paid.slice(0, 5);
 
+  m.discounts = discounts.map((d) => ({
+    id: d.id, code: d.code ?? null, description: d.name ?? null, type: d.type,
+    amount: String(d.type === 'percentage' ? (d.percentage ?? d.amount) : d.amount),
+    currency: d.currency ?? null, status: d.status, recur: d.duration !== 'once', times_used: null,
+    usage_limit: d.max_redemptions ?? null, expires_at: d.expiry_date ?? null,
+    created_at: d.created_at ? toDate(d.created_at).toISOString() : '',
+  })).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  m.discounts_total = m.discounts.length;
+  m.discounts_active = m.discounts.filter((d) => d.status === 'active' && (!d.expires_at || new Date(d.expires_at) > now)).length;
+
   for (const [cur, v] of Object.entries(m.revenue_month)) m.revenue_month_net[cur] = v;
-  for (const [cur, v] of Object.entries(adjMonth)) m.revenue_month_net[cur] = (m.revenue_month_net[cur] ?? 0) - v;
+  for (const [cur, v] of Object.entries(refundedMonth)) m.revenue_month_net[cur] = (m.revenue_month_net[cur] ?? 0) - v;
   for (const [cur, v] of Object.entries(m.revenue_all_time)) m.revenue_all_time_net[cur] = v;
   for (const [cur, v] of Object.entries(m.refunds_chargebacks_all_time)) m.revenue_all_time_net[cur] = (m.revenue_all_time_net[cur] ?? 0) - v;
 
-  m.revenue_by_month = months.map((k) => ({ month: k, amounts: byMonth.get(k)! }));
+  m.revenue_by_month = monthKeys.map((k) => ({ month: k, amounts: byMonth.get(k)! }));
   m.paying_user_ids = [...paying];
   return m;
 }
+
+// deno-lint-ignore no-explicit-any
+type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
