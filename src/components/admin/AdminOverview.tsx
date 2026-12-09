@@ -32,7 +32,7 @@ import { useIsEnglish, isEnglishNow } from '@/i18n/lang';
 /** Money by currency in minor units (cents), e.g. { EUR: 900, USD: 6300 }. */
 export type Money = Record<string, number>;
 
-/** Response of the admin-only `admin-metrics` edge function (computed from live Paddle data). */
+/** Response of the admin-only `admin-metrics` edge function (computed from live Creem data). */
 export interface AdminMetrics {
   generated_at: string;
   mrr_paid: Money;
@@ -56,14 +56,15 @@ export interface AdminMetrics {
   revenue_by_month: { month: string; amounts: Money }[];
   recent_paid: { id: string; billed_at: string; currency: string; total: number; origin: string; user_id: string | null }[];
   completed_txns_all_time: number;
-  paid_txns: { id: string; billed_at: string; currency: string; total: number; refunded: number; origin: string; subscription_id: string | null; discount_code: string | null }[];
-  discounts: { id: string; code: string | null; description: string | null; type: string; amount: string; currency: string | null; status: string; recur: boolean; times_used: number; usage_limit: number | null; expires_at: string | null; created_at: string }[];
+  paid_txns: { id: string; billed_at: string; currency: string; total: number; refunded: number; origin: string; subscription_id: string | null; discount_code: string | null; discount_amount?: number }[];
+  discounts: { id: string; code: string | null; description: string | null; type: string; amount: string; currency: string | null; status: string; recur: boolean; times_used: number | null; usage_limit: number | null; expires_at: string | null; created_at: string }[];
   discounts_active: number;
   discounts_total: number;
+  /** True only when every Creem read succeeded; otherwise financial figures show as n/d. */
   financial_data_complete?: boolean;
-  provider_health?: { paddle: 'ok' | 'unavailable'; creem: 'db' | 'unavailable' };
-  paddle_data_complete?: boolean;
-  provider_subscriptions?: { paddle: number; creem: number; paddle_active: number; creem_active: number } | null;
+  provider_health?: { creem: 'ok' | 'unavailable' };
+  creem_error?: 'no_permission' | 'unavailable' | null;
+  provider_subscriptions?: { creem: number; creem_active: number } | null;
   /** Exact signups per month and how many of them are Pro (flag or active/trialing subscription). */
   signups_by_month?: { month: string; signups: number; pro: number }[];
 }
@@ -94,6 +95,12 @@ export const fmtMoney = (m: Money | undefined, fallbackCurrency = 'EUR') => {
   return entries.map(([c, v]) => fmtCur(v, c)).join(' + ');
 };
 
+/** Badge text for a Creem transaction origin. */
+export const originLabel = (origin: string, isEnglish: boolean) =>
+  origin === 'one_time' ? 'Packs'
+    : origin === 'subscription_recurring' ? (isEnglish ? 'renewal' : 'renovação')
+    : (isEnglish ? 'new' : 'nova');
+
 const monthLabel = (key: string) => {
   const [y, m] = key.split('-');
   const date = new Date(Number(y), Number(m) - 1, 1);
@@ -103,7 +110,7 @@ const monthLabel = (key: string) => {
 export function AdminOverview({ counts, metrics, metricsError }: Props) {
   const isEnglish = useIsEnglish();
   const na = 'n/d';
-  const financialsAvailable = metrics?.paddle_data_complete === true;
+  const financialsAvailable = metrics?.financial_data_complete === true;
 
   const stats = useMemo(() => {
     const total = counts?.total ?? 0;
@@ -157,42 +164,55 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
         </Card>
       )}
 
+      {metrics && !financialsAvailable && (
+        <Card className="border-amber-500/50">
+          <CardContent className="py-3 flex items-center gap-2 text-sm text-amber-600">
+            <AlertTriangle className="h-4 w-4" />
+            {metrics.creem_error === 'no_permission'
+              ? (isEnglish
+                ? 'Creem financial data unavailable: no read permission (review the Creem key permissions).'
+                : 'Dados financeiros da Creem indisponíveis: sem permissão de leitura (rever as permissões da chave Creem).')
+              : (isEnglish ? 'Creem financial data unavailable right now.' : 'Dados financeiros da Creem indisponíveis de momento.')}
+          </CardContent>
+        </Card>
+      )}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <KpiCard
           icon={TrendingUp}
-          label={isEnglish ? 'Paddle MRR (paid)' : 'MRR Paddle (pago)'}
+          label={isEnglish ? 'MRR (paid)' : 'MRR (pago)'}
           value={metrics && financialsAvailable ? fmtMoney(metrics.mrr_paid) : na}
-          sub={metrics ? (isEnglish
+          sub={metrics && financialsAvailable ? (isEnglish
             ? `${metrics.mrr_paid_subs} subscriptions with a real charge`
             : `${metrics.mrr_paid_subs} subscrições com cobrança real`) : undefined}
           accent="success"
         />
         <KpiCard
           icon={Repeat}
-          label={isEnglish ? 'Paddle forecast MRR' : 'MRR Paddle previsto'}
+          label={isEnglish ? 'Forecast MRR' : 'MRR previsto'}
           value={metrics && financialsAvailable ? fmtMoney(metrics.mrr_forecast) : na}
           sub={metrics ? (isEnglish
-            ? `${metrics.mrr_forecast_subs} Paddle forecast · ${metrics.provider_subscriptions?.creem_active ?? 'n/d'} Creem active (revenue excluded)`
-            : `${metrics.mrr_forecast_subs} previsão Paddle · ${metrics.provider_subscriptions?.creem_active ?? 'n/d'} Creem ativas (receita excluída)`) : undefined}
+            ? `${metrics.provider_subscriptions?.creem_active ?? na} active Creem subscriptions`
+            : `${metrics.provider_subscriptions?.creem_active ?? na} subscrições Creem ativas`) : undefined}
           accent="primary"
         />
         <KpiCard
           icon={Euro}
-          label={isEnglish ? 'Paddle revenue this month' : 'Receita Paddle este mês'}
+          label={isEnglish ? 'Revenue this month' : 'Receita este mês'}
           value={metrics && financialsAvailable ? fmtMoney(metrics.revenue_month) : na}
-          sub={metrics ? (isEnglish
-            ? `${metrics.paid_txns_month} paid · ${metrics.free_txns_month} at 0 · net ${fmtMoney(metrics.revenue_month_net)} (Paddle)`
-            : `${metrics.paid_txns_month} pagas · ${metrics.free_txns_month} a 0 · líquido ${fmtMoney(metrics.revenue_month_net)} (Paddle)`) : undefined}
+          sub={metrics && financialsAvailable ? (isEnglish
+            ? `${metrics.paid_txns_month} paid · ${metrics.free_txns_month} at 0 · net ${fmtMoney(metrics.revenue_month_net)}`
+            : `${metrics.paid_txns_month} pagas · ${metrics.free_txns_month} a 0 · líquido ${fmtMoney(metrics.revenue_month_net)}`) : undefined}
           accent="info"
         />
         <KpiCard
           icon={ShoppingCart}
-          label={isEnglish ? 'Paddle revenue (net)' : 'Receita Paddle (líquida)'}
+          label={isEnglish ? 'Revenue (net)' : 'Receita (líquida)'}
           value={metrics && financialsAvailable ? fmtMoney(metrics.revenue_all_time_net) : na}
           sub={metrics ? (isEnglish
-            ? financialsAvailable ? `gross ${fmtMoney(metrics.revenue_all_time)} · ${metrics.paid_txns_all_time} paid · ${metrics.refunds_chargebacks_count} refunds/chargebacks` : 'Historical Paddle financial data unavailable'
-            : financialsAvailable ? `bruto ${fmtMoney(metrics.revenue_all_time)} · ${metrics.paid_txns_all_time} pagas · ${metrics.refunds_chargebacks_count} reembolsos/chargebacks` : 'Dados financeiros históricos Paddle indisponíveis') : undefined}
+            ? financialsAvailable ? `gross ${fmtMoney(metrics.revenue_all_time)} · ${metrics.paid_txns_all_time} paid · ${metrics.refunds_chargebacks_count} refunds/chargebacks` : 'Creem financial data unavailable'
+            : financialsAvailable ? `bruto ${fmtMoney(metrics.revenue_all_time)} · ${metrics.paid_txns_all_time} pagas · ${metrics.refunds_chargebacks_count} reembolsos/chargebacks` : 'Dados financeiros da Creem indisponíveis') : undefined}
           accent="amber"
         />
         <KpiCard
@@ -208,16 +228,16 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
         <SmallStat icon={Crown} label={isEnglish ? 'Prompt Packs (plan)' : 'Prompt Packs (plano)'} value={counts?.premium ?? na} />
         <SmallStat icon={Sparkles} label={isEnglish ? 'Pro (flag)' : 'Pro (flag)'} value={counts?.pro ?? na} />
-        <SmallStat icon={Users} label={isEnglish ? 'Paddle paying users' : 'Pagantes Paddle'} value={stats.payingUsers ?? na} />
+        <SmallStat icon={Users} label={isEnglish ? 'Paying users' : 'Pagantes'} value={stats.payingUsers ?? na} />
         <SmallStat
           icon={UserPlus}
-          label={isEnglish ? 'Paddle conversion' : 'Conversão Paddle'}
+          label={isEnglish ? 'Conversion' : 'Conversão'}
           value={stats.conversionRate !== null ? `${stats.conversionRate.toFixed(2)}%` : na}
         />
-        <SmallStat icon={Repeat} label={isEnglish ? 'Paddle revenue 30d' : 'Receita Paddle 30d'} value={metrics && financialsAvailable ? fmtMoney(metrics.revenue_30d) : na} />
+        <SmallStat icon={Repeat} label={isEnglish ? 'Revenue 30d' : 'Receita 30d'} value={metrics && financialsAvailable ? fmtMoney(metrics.revenue_30d) : na} />
         <SmallStat
           icon={AlertTriangle}
-          label={isEnglish ? 'Paddle refunds/chargebacks' : 'Reembolsos/chargebacks Paddle'}
+          label={isEnglish ? 'Refunds/chargebacks' : 'Reembolsos/chargebacks'}
           value={metrics && financialsAvailable ? fmtMoney(metrics.refunds_chargebacks_all_time) : na}
         />
       </div>
@@ -227,7 +247,7 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
         <Card>
           <CardHeader>
             <CardTitle>{isEnglish ? 'Revenue (last 6 months)' : 'Receita (últimos 6 meses)'}</CardTitle>
-            <CardDescription>{isEnglish ? 'Completed Paddle transactions with a real charge, per currency' : 'Transações Paddle concluídas com cobrança real, por moeda'}</CardDescription>
+            <CardDescription>{isEnglish ? 'Paid Creem transactions, per currency' : 'Transações Creem pagas, por moeda'}</CardDescription>
           </CardHeader>
           <CardContent>
             <div className="h-72">
@@ -336,10 +356,10 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
         <Card>
           <CardHeader>
             <CardTitle>{isEnglish ? 'Recent paid transactions' : 'Transações pagas recentes'}</CardTitle>
-            <CardDescription>{isEnglish ? 'Last 5 completed Paddle transactions with amount > 0' : 'Últimas 5 transações Paddle concluídas com valor > 0'}</CardDescription>
+            <CardDescription>{isEnglish ? 'Last 5 paid Creem transactions' : 'Últimas 5 transações Creem pagas'}</CardDescription>
           </CardHeader>
           <CardContent>
-            {!metrics || metrics.recent_paid.length === 0 ? (
+            {!metrics || !financialsAvailable || metrics.recent_paid.length === 0 ? (
               <p className="text-sm text-muted-foreground py-8 text-center">
                 {isEnglish ? 'No paid transactions yet.' : 'Ainda sem transações pagas.'}
               </p>
@@ -349,7 +369,7 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
                   <li key={p.id} className="py-3 flex items-center justify-between">
                     <div>
                       <div className="flex items-center gap-2">
-                        <Badge variant="outline">{p.origin === 'subscription_recurring' ? (isEnglish ? 'renewal' : 'renovação') : (isEnglish ? 'new' : 'nova')}</Badge>
+                        <Badge variant="outline">{originLabel(p.origin, isEnglish)}</Badge>
                         <span className="text-xs text-muted-foreground">
                           {new Date(p.billed_at).toLocaleDateString(isEnglish ? 'en-GB' : 'pt-PT', {
                             day: '2-digit',
@@ -367,7 +387,7 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
             )}
             {metrics && (
               <p className="text-[0.6875rem] text-muted-foreground mt-3">
-                {isEnglish ? 'Source: Paddle (live), updated' : 'Fonte: Paddle (live), atualizado'}{' '}
+                {isEnglish ? 'Source: Creem (live), updated' : 'Fonte: Creem (live), atualizado'}{' '}
                 {new Date(metrics.generated_at).toLocaleString(isEnglish ? 'en-GB' : 'pt-PT', { timeZone: 'Europe/Lisbon' })}
               </p>
             )}

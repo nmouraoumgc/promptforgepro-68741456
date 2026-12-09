@@ -7,7 +7,7 @@ import {
   CheckCircle, XCircle, LayoutDashboard
 } from 'lucide-react';
 import { AdminFraudFlags } from '@/components/admin/AdminFraudFlags';
-import { AdminOverview, fmtCur, fmtMoney, type AdminMetrics, type UserCounts } from '@/components/admin/AdminOverview';
+import { AdminOverview, fmtCur, fmtMoney, originLabel, type AdminMetrics, type UserCounts } from '@/components/admin/AdminOverview';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -351,9 +351,9 @@ export default function Admin() {
                   <CreditCard className="h-5 w-5 text-success" />
                 </div>
                 <div>
-                  <p className="text-2xl font-bold">{metrics?.paddle_data_complete ? metrics.paid_txns_all_time : 'n/d'}</p>
-                  <p className="text-sm text-muted-foreground">{isEnglish ? 'Paddle purchases (paid)' : 'Compras Paddle (pagas)'}</p>
-                  {metrics?.paddle_data_complete && (
+                  <p className="text-2xl font-bold">{metrics?.financial_data_complete ? metrics.paid_txns_all_time : 'n/d'}</p>
+                  <p className="text-sm text-muted-foreground">{isEnglish ? 'Paid purchases' : 'Compras (pagas)'}</p>
+                  {metrics?.financial_data_complete && (
                     <p className="text-xs text-muted-foreground">
                       {isEnglish ? 'gross' : 'bruto'} {fmtMoney(metrics.revenue_all_time)} · {isEnglish ? 'net' : 'líquido'} {fmtMoney(metrics.revenue_all_time_net)}
                     </p>
@@ -369,11 +369,11 @@ export default function Admin() {
                   <Ticket className="h-5 w-5 text-amber-600" />
                 </div>
                 <div>
-                  <p className="text-2xl font-bold">{metrics?.paddle_data_complete ? `${metrics.discounts_active}/${metrics.discounts_total}` : 'n/d'}</p>
-                  <p className="text-sm text-muted-foreground">{isEnglish ? 'Paddle promo codes (active/total)' : 'Códigos Promo Paddle (ativos/total)'}</p>
-                  {metrics && metrics.discounts.filter((d) => d.status === 'active' && (!d.expires_at || new Date(d.expires_at) > new Date())).slice(0, 2).map((d) => (
+                  <p className="text-2xl font-bold">{metrics?.financial_data_complete ? `${metrics.discounts_active}/${metrics.discounts_total}` : 'n/d'}</p>
+                  <p className="text-sm text-muted-foreground">{isEnglish ? 'Creem codes (active/total)' : 'Códigos Creem (ativos/total)'}</p>
+                  {metrics?.financial_data_complete && metrics.discounts.filter((d) => d.status === 'active' && (!d.expires_at || new Date(d.expires_at) > new Date())).slice(0, 2).map((d) => (
                     <p key={d.id} className="text-xs text-muted-foreground">
-                      {d.code ?? d.id}: {d.times_used}{d.usage_limit ? `/${d.usage_limit}` : ''} {isEnglish ? 'uses' : 'usos'}
+                      {d.code ?? d.id}: {d.times_used ?? '-'}{d.usage_limit ? `/${d.usage_limit}` : ''} {isEnglish ? 'uses' : 'usos'}
                     </p>
                   ))}
                 </div>
@@ -597,9 +597,11 @@ export default function Admin() {
           <TabsContent value="purchases">
             <Card className="mb-6">
               <CardHeader>
-                <CardTitle>{isEnglish ? 'Paid transactions (Paddle, read-only)' : 'Transações pagas (Paddle, só leitura)'}</CardTitle>
+                <CardTitle>{isEnglish ? 'Paid transactions (Creem, read-only)' : 'Transações pagas (Creem, só leitura)'}</CardTitle>
                 <CardDescription>
-                  {metrics
+                  {metrics && !metrics.financial_data_complete
+                    ? (isEnglish ? 'Creem financial data unavailable' : 'Dados financeiros da Creem indisponíveis')
+                    : metrics
                     ? (isEnglish
                       ? `${metrics.paid_txns_all_time} paid of ${metrics.completed_txns_all_time} completed · gross ${fmtMoney(metrics.revenue_all_time)} · refunds/chargebacks ${fmtMoney(metrics.refunds_chargebacks_all_time)}`
                       : `${metrics.paid_txns_all_time} pagas de ${metrics.completed_txns_all_time} concluídas · bruto ${fmtMoney(metrics.revenue_all_time)} · reembolsos/chargebacks ${fmtMoney(metrics.refunds_chargebacks_all_time)}`)
@@ -607,7 +609,7 @@ export default function Admin() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                {metrics && metrics.paid_txns.length > 0 && (
+                {metrics?.financial_data_complete && metrics.paid_txns.length > 0 && (
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -624,13 +626,13 @@ export default function Admin() {
                         <TableRow key={t.id}>
                           <TableCell className="font-mono text-sm">{t.id.slice(0, 14)}...</TableCell>
                           <TableCell>
-                            <Badge variant="outline">{t.origin === 'subscription_recurring' ? (isEnglish ? 'renewal' : 'renovação') : (isEnglish ? 'new' : 'nova')}</Badge>
+                            <Badge variant="outline">{originLabel(t.origin, isEnglish)}</Badge>
                           </TableCell>
                           <TableCell>{fmtCur(t.total, t.currency)}</TableCell>
                           <TableCell>
                             {t.refunded > 0 ? <Badge variant="destructive">{fmtCur(t.refunded, t.currency)}</Badge> : <span className="text-muted-foreground">0</span>}
                           </TableCell>
-                          <TableCell className="text-muted-foreground">{t.discount_code ?? '-'}</TableCell>
+                          <TableCell className="text-muted-foreground">{t.discount_amount ? fmtCur(t.discount_amount, t.currency) : '-'}</TableCell>
                           <TableCell className="text-muted-foreground">
                             {new Date(t.billed_at).toLocaleDateString(isEnglish ? 'en-GB' : 'pt-PT')}
                           </TableCell>
@@ -643,8 +645,8 @@ export default function Admin() {
             </Card>
             <Card>
               <CardHeader>
-                <CardTitle>{isEnglish ? 'Purchases (database table)' : 'Compras (tabela da base de dados)'}</CardTitle>
-                <CardDescription>{isEnglish ? 'Legacy purchases table, not used by Paddle checkout' : 'Tabela antiga de compras, não é usada pelo checkout Paddle'}</CardDescription>
+                <CardTitle>{isEnglish ? 'Prompt Packs purchases (database)' : 'Compras de Packs (base de dados)'}</CardTitle>
+                <CardDescription>{isEnglish ? 'Internal record of Packs purchases' : 'Registo interno das compras de Packs'}</CardDescription>
               </CardHeader>
               <CardContent>
                 <Table>
@@ -689,15 +691,17 @@ export default function Admin() {
           <TabsContent value="promo">
             <Card className="mb-6">
               <CardHeader>
-                <CardTitle>{isEnglish ? 'Paddle discounts (read-only)' : 'Descontos Paddle (só leitura)'}</CardTitle>
+                <CardTitle>{isEnglish ? 'Creem discounts (read-only)' : 'Descontos Creem (só leitura)'}</CardTitle>
                 <CardDescription>
-                  {metrics
+                  {metrics && !metrics.financial_data_complete
+                    ? (isEnglish ? 'Creem financial data unavailable' : 'Dados financeiros da Creem indisponíveis')
+                    : metrics
                     ? (isEnglish ? `${metrics.discounts_active} active of ${metrics.discounts_total}` : `${metrics.discounts_active} ativos de ${metrics.discounts_total}`)
                     : (metricsError ?? (isEnglish ? 'Loading…' : 'A carregar…'))}
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                {metrics && metrics.discounts.length > 0 && (
+                {metrics?.financial_data_complete && metrics.discounts.length > 0 && (
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -719,7 +723,7 @@ export default function Admin() {
                               {d.type === 'percentage' ? `${d.amount}%` : fmtCur(Number(d.amount), d.currency ?? 'EUR')}
                               {d.recur ? (isEnglish ? ' (recurring)' : ' (recorrente)') : (isEnglish ? ' (1st charge)' : ' (1.ª cobrança)')}
                             </TableCell>
-                            <TableCell>{d.times_used}{d.usage_limit ? ` / ${d.usage_limit}` : ''}</TableCell>
+                            <TableCell>{d.times_used ?? '-'}{d.usage_limit ? ` / ${d.usage_limit}` : ''}</TableCell>
                             <TableCell>
                               <Badge variant={state === 'ativo' || state === 'active' ? 'default' : 'secondary'}>{state}</Badge>
                             </TableCell>
@@ -738,7 +742,7 @@ export default function Admin() {
               <CardHeader className="flex flex-row items-center justify-between">
                 <div>
                   <CardTitle>{isEnglish ? 'Promo codes (database table)' : 'Códigos de Promoção (tabela da base de dados)'}</CardTitle>
-                  <CardDescription>{isEnglish ? 'Internal promo codes, separate from Paddle discounts' : 'Códigos internos, separados dos descontos Paddle'}</CardDescription>
+                  <CardDescription>{isEnglish ? 'Internal promo codes, separate from Creem discounts' : 'Códigos internos, separados dos descontos Creem'}</CardDescription>
                 </div>
                 <Button 
                   onClick={() => { 
