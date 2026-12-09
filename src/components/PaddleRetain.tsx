@@ -34,7 +34,7 @@ export default function PaddleRetain() {
       if (cancelled) return;
       import('@/lib/paddle').then(({ initializePaddle }) => initializePaddle()).catch(() => { /* best effort */ });
     };
-    const idle = () => ('requestIdleCallback' in window ? (window as any).requestIdleCallback(start, { timeout: 4000 }) : setTimeout(start, 1500));
+    const idle = () => ('requestIdleCallback' in window ? window.requestIdleCallback(start, { timeout: 4000 }) : setTimeout(start, 1500));
     if (document.readyState === 'complete') idle();
     else window.addEventListener('load', idle, { once: true });
     return () => { cancelled = true; window.removeEventListener('load', idle); };

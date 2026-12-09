@@ -117,7 +117,7 @@ const Checkout = () => {
       return;
     }
 
-    const promo = (data as any[])?.[0];
+    const promo = data?.[0];
     if (!promo) {
       setPromoError(isEnglish ? 'Invalid code.' : 'Código inválido.');
       return;

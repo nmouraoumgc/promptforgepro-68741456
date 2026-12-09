@@ -62,7 +62,7 @@ function monthlyFactor(cycle: { interval?: string; frequency?: number } | null |
 }
 
 // deno-lint-ignore no-explicit-any
-type Any = any;
+type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 export function computeAdminMetrics(subs: Any[], txns: Any[], adjs: Any[], now = new Date(), discounts: Any[] = []): AdminMetrics {
   const completed = txns.filter((t) => t.status === 'completed' || t.status === 'paid');

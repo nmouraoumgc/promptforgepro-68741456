@@ -1,3 +1,5 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- Paddle webhook payloads are untyped external JSON;
+   this legacy Paddle handler is being phased out in favour of Creem, so it is not being retyped. */
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { verifyWebhook, EventName, gatewayFetch, priceExternalIdOf, type PaddleEnv } from '../_shared/paddle.ts';
 

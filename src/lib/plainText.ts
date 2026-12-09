@@ -3,7 +3,7 @@
 /** Converts Markdown-ish model output into clean, copy-pasteable plain text. */
 export function toPlainText(input: unknown): string {
   if (typeof input !== 'string') return input == null ? '' : String(input);
-  let text = input.replace(/\r\n?/g, '\n');
+  const text = input.replace(/\r\n?/g, '\n');
 
   const out: string[] = [];
   for (const raw of text.split('\n')) {

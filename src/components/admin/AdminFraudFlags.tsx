@@ -68,7 +68,10 @@ export function AdminFraudFlags({ isEnglish }: { isEnglish: boolean }) {
     setError(null);
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const [f, pf] = await Promise.all([
+      // Tables/RPC not in the generated Supabase types yet.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       supabase.from('discount_flags' as any).select('*').order('created_at', { ascending: false }).limit(200),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       supabase.from('payment_failures' as any).select('user_id, source, created_at').gte('created_at', since).limit(1000),
     ]);
     if (f.error) setError(f.error.message);
@@ -81,6 +84,7 @@ export function AdminFraudFlags({ isEnglish }: { isEnglish: boolean }) {
 
   const setStatus = async (id: string, status: DiscountFlag['status']) => {
     setBusy(id);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { error: e } = await supabase.rpc('admin_review_discount_flag' as any, { _id: id, _status: status } as any);
     setBusy(null);
     if (e) {

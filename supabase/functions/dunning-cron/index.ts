@@ -16,7 +16,7 @@ Deno.serve(async (req) => {
       .eq('status', 'past_due')
       .not('paddle_subscription_id', 'is', null);
 
-    const results: any[] = [];
+    const results: Record<string, unknown>[] = [];
     const now = Date.now();
     for (const s of subs ?? []) {
       const ageDays = (now - new Date(s.updated_at as string).getTime()) / 86_400_000;
