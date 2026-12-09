@@ -250,36 +250,42 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
             <CardDescription>{isEnglish ? 'Paid Creem transactions, per currency' : 'Transações Creem pagas, por moeda'}</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="h-72">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={monthlySeries}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                  <XAxis dataKey="month" stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                  <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
-                  <Tooltip
-                    contentStyle={{
-                      background: 'hsl(var(--popover))',
-                      border: '1px solid hsl(var(--border))',
-                      borderRadius: 8,
-                      color: 'hsl(var(--popover-foreground))',
-                    }}
-                    formatter={(v: number, name: string) => [fmtCur(Math.round(v * 100), name), name]}
-                  />
-                  <Legend />
-                  {currencies.map((c, i) => (
-                    <Area
-                      key={c}
-                      type="monotone"
-                      dataKey={c}
-                      stroke={curColors[i % curColors.length]}
-                      strokeWidth={2}
-                      fill={curColors[i % curColors.length]}
-                      fillOpacity={0.15}
+            {metrics && !financialsAvailable ? (
+              <p className="h-72 flex items-center justify-center text-sm text-muted-foreground">
+                {isEnglish ? 'Creem financial data unavailable right now.' : 'Dados financeiros da Creem indisponíveis de momento.'}
+              </p>
+            ) : (
+              <div className="h-72">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={monthlySeries}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                    <XAxis dataKey="month" stroke="hsl(var(--muted-foreground))" fontSize={12} />
+                    <YAxis stroke="hsl(var(--muted-foreground))" fontSize={12} />
+                    <Tooltip
+                      contentStyle={{
+                        background: 'hsl(var(--popover))',
+                        border: '1px solid hsl(var(--border))',
+                        borderRadius: 8,
+                        color: 'hsl(var(--popover-foreground))',
+                      }}
+                      formatter={(v: number, name: string) => [fmtCur(Math.round(v * 100), name), name]}
                     />
-                  ))}
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
+                    <Legend />
+                    {currencies.map((c, i) => (
+                      <Area
+                        key={c}
+                        type="monotone"
+                        dataKey={c}
+                        stroke={curColors[i % curColors.length]}
+                        strokeWidth={2}
+                        fill={curColors[i % curColors.length]}
+                        fillOpacity={0.15}
+                      />
+                    ))}
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </CardContent>
         </Card>
 
@@ -359,7 +365,11 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
             <CardDescription>{isEnglish ? 'Last 5 paid Creem transactions' : 'Últimas 5 transações Creem pagas'}</CardDescription>
           </CardHeader>
           <CardContent>
-            {!metrics || !financialsAvailable || metrics.recent_paid.length === 0 ? (
+            {metrics && !financialsAvailable ? (
+              <p className="text-sm text-muted-foreground py-8 text-center">
+                {isEnglish ? 'Creem financial data unavailable right now.' : 'Dados financeiros da Creem indisponíveis de momento.'}
+              </p>
+            ) : !metrics || metrics.recent_paid.length === 0 ? (
               <p className="text-sm text-muted-foreground py-8 text-center">
                 {isEnglish ? 'No paid transactions yet.' : 'Ainda sem transações pagas.'}
               </p>

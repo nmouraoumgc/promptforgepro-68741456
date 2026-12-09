@@ -110,3 +110,45 @@ test('pending and declined transactions are ignored', () => {
   assert.equal(m.completed_txns_all_time, 0);
   assert.deepEqual(m.revenue_all_time, {});
 });
+
+test('final review: transaction without a valid date is skipped instead of throwing', () => {
+  const m = run({ txns: [txn({ id: 'bad', type: 'payment', amount_paid: 1900, created_at: undefined }), txn({ id: 'ok', type: 'payment', amount_paid: 1900 })] });
+  assert.equal(m.paid_txns_all_time, 1);
+  assert.deepEqual(m.revenue_all_time, { EUR: 1900 });
+});
+
+test('final review: refunded or charged back without refunded_amount counts the full value', () => {
+  const m = run({
+    txns: [
+      txn({ id: 'r1', type: 'payment', order: 'ord_1', amount_paid: 1900, status: 'refunded', refunded_amount: null }),
+      txn({ id: 'c1', type: 'payment', amount_paid: 900, status: 'chargedBack', refunded_amount: 0 }),
+      txn({ id: 'p1', type: 'payment', amount_paid: 1000, status: 'partialRefund', refunded_amount: 300 }),
+    ],
+    links: { bySubscription: {}, byCustomer: {}, byOrder: { ord_1: 'u1' } },
+  });
+  assert.equal(m.refunds_chargebacks_count, 3);
+  assert.deepEqual(m.refunds_chargebacks_all_time, { EUR: 3100 });
+  assert.deepEqual(m.revenue_all_time_net, { EUR: 700 });
+  assert.deepEqual(m.paying_user_ids, []);
+});
+
+test('final review: subscription given as an object is normalised to its id', () => {
+  const m = run({
+    txns: [
+      txn({ id: 'i1', type: 'invoice', subscription: { id: 'sub_o' }, amount_paid: 900, created_at: '2026-11-05T10:00:00Z' }),
+      txn({ id: 'i2', type: 'invoice', subscription: { id: 'sub_o' }, amount_paid: 900 }),
+    ],
+    links: { bySubscription: { sub_o: 'u9' }, byCustomer: {}, byOrder: {} },
+  });
+  const byId = Object.fromEntries(m.paid_txns.map((t) => [t.id, t]));
+  assert.equal(byId.i1.origin, 'subscription_new');
+  assert.equal(byId.i2.origin, 'subscription_recurring');
+  assert.equal(byId.i2.subscription_id, 'sub_o');
+  assert.equal(m.recent_paid.find((t) => t.id === 'i2').user_id, 'u9');
+});
+
+test('final review: discount expiry in Unix seconds is converted', () => {
+  const m = run({ discounts: [{ id: 'd1', code: 'X', type: 'fixed', amount: 500, duration: 'once', status: 'active', expiry_date: 1798761600, created_at: 1795000000 }] });
+  assert.equal(m.discounts[0].expires_at, '2027-01-01T00:00:00.000Z');
+  assert.equal(m.discounts_active, 1);
+});

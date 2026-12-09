@@ -77,3 +77,34 @@ test('non-admin gets 403',async()=>{
   assert.equal(res.status,403);
   assert.equal(calls.length,0);
 });
+
+test('final review: more pages than the cap is reported as incomplete',async()=>{
+  const {fetch:base}=creemFetch(); let txCalls=0;
+  const fetch=async(input,init)=>{const u=new URL(String(input));
+    if(u.pathname==='/v1/transactions/search'){txCalls++;return ok(page([txn('t'+txCalls,900)],txCalls,25));}
+    return base(input,init);};
+  const {res,m}=await call({fetch});
+  assert.equal(res.status,200);
+  assert.equal(txCalls,20);
+  assert.equal(m.financial_data_complete,false);
+  assert.equal(m.creem_error,'unavailable');
+});
+
+test('final review: pagination stops at total_pages',async()=>{
+  const {fetch,calls}=creemFetch();
+  await call({fetch});
+  assert.equal(calls.filter((u)=>u.includes('/transactions/search')).length,2);
+});
+
+test('final review: a hanging Creem answers 200 with n/d instead of timing out',async()=>{
+  const fetch=(input,init={})=>new Promise((_,reject)=>{init.signal?.addEventListener('abort',()=>reject(new Error('aborted')));});
+  const edge=await loadEdge('supabase/functions/admin-metrics/index.ts',{env:{...env,ADMIN_METRICS_CREEM_TIMEOUT_MS:'50'},clientFactory:()=>fakeClient(),fetch});
+  // AbortSignal.timeout timers are unref'd in Node: keep the loop alive while the deadline runs
+  const keep=setInterval(()=>{},10);
+  const res=await edge(new Request('https://qa.invalid',{headers:{Authorization:'Bearer qa-test'}})).finally(()=>clearInterval(keep));
+  assert.equal(res.status,200);
+  const m=JSON.parse(await res.text());
+  assert.equal(m.financial_data_complete,false);
+  assert.equal(m.creem_error,'unavailable');
+  assert.deepEqual(m.provider_subscriptions,{creem:2,creem_active:1});
+});

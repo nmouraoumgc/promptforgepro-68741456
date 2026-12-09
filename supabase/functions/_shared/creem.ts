@@ -18,13 +18,14 @@ export function productFor(billing: 'monthly' | 'annual' | 'packs') {
   return setting(billing === 'annual' ? 'CREEM_PRO_ANNUAL_ID' : 'CREEM_PRO_MONTHLY_ID');
 }
 
-export async function creemRequest(path: string, body?: Record<string, unknown>) {
+export async function creemRequest(path: string, body?: Record<string, unknown>, signal?: AbortSignal) {
   const origin = creemEnvironment() === 'live' ? 'https://api.creem.io' : 'https://test-api.creem.io';
   const res = await fetch(origin + '/v1/' + path, {
     method: body ? 'POST' : 'GET',
     headers: { 'x-api-key': setting('CREEM_API_KEY'), 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
     redirect: 'error',
+    signal,
   });
   if (!res.ok) throw new Error('Creem returned HTTP ' + res.status);
   return await res.json();

@@ -6,7 +6,8 @@ vi.mock('@/i18n/lang', () => ({ useIsEnglish: () => false, isEnglishNow: () => f
 vi.mock('recharts', () => {
   const Stub = ({ children }: React.PropsWithChildren) => <>{children}</>;
   const Leaf = () => null;
-  return { ResponsiveContainer: Stub, AreaChart: Stub, BarChart: Stub, PieChart: Stub, Pie: Stub, Area: Leaf, Bar: Leaf, Cell: Leaf, XAxis: Leaf, YAxis: Leaf, Tooltip: Leaf, CartesianGrid: Leaf, Legend: Leaf };
+  const AreaChart = ({ children }: React.PropsWithChildren) => <figure data-chart="revenue">{children}</figure>;
+  return { ResponsiveContainer: Stub, AreaChart, BarChart: Stub, PieChart: Stub, Pie: Stub, Area: Leaf, Bar: Leaf, Cell: Leaf, XAxis: Leaf, YAxis: Leaf, Tooltip: Leaf, CartesianGrid: Leaf, Legend: Leaf };
 });
 import { AdminOverview, type AdminMetrics } from '@/components/admin/AdminOverview';
 
@@ -55,5 +56,18 @@ describe('AdminOverview with Creem metrics', () => {
     expect(all.filter((s) => s === 'n/d').length).toBeGreaterThan(0);
     expect(text).toMatch(/sem permissão de leitura/);
     expect(all.some((s) => /^0,00\s€$/.test(s))).toBe(false);
+  });
+
+  it('final review: hides the revenue chart and does not claim there are no sales when Creem is unavailable', async () => {
+    const r = await render({ ...base, financial_data_complete: false, creem_error: 'unavailable', provider_health: { creem: 'unavailable' } });
+    const text = strings(r).join(' ');
+    expect(JSON.stringify(r.toJSON())).not.toContain('"data-chart":"revenue"');
+    expect(text).not.toMatch(/Ainda sem transações pagas/);
+    expect(text).toMatch(/Dados financeiros da Creem indisponíveis de momento/);
+  });
+
+  it('final review: shows the revenue chart when Creem data is complete', async () => {
+    const r = await render(base);
+    expect(JSON.stringify(r.toJSON())).toContain('"data-chart":"revenue"');
   });
 });

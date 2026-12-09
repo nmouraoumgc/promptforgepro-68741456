@@ -9,17 +9,17 @@ const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: 
 
 type Row = Record<string, unknown>;
 
-/** Reads every page of a Creem search endpoint (page_size 100, at most maxPages pages). */
-async function creemList(path: string, maxPages = 20): Promise<Row[]> {
+/** Reads every page of a Creem search endpoint (page_size 100). Throws past maxPages: a truncated list is never a total. */
+async function creemList(path: string, signal: AbortSignal, maxPages = 20): Promise<Row[]> {
   const out: Row[] = [];
   for (let page = 1; page <= maxPages; page++) {
-    const d = await creemRequest(`${path}?page_number=${page}&page_size=100`);
+    const d = await creemRequest(`${path}?page_number=${page}&page_size=100`, undefined, signal);
     const items: Row[] = Array.isArray(d?.items) ? d.items : [];
     out.push(...items);
     const total = Number(d?.pagination?.total_pages ?? 1);
-    if (!items.length || page >= total) break;
+    if (!items.length || page >= total) return out;
   }
-  return out;
+  throw new Error(`Creem list exceeds ${maxPages} pages`);
 }
 
 const idOf = (v: unknown): string | null =>
@@ -68,10 +68,12 @@ Deno.serve(async (req) => {
 
     // A Creem outage or a key without read scopes must not blank the admin page:
     // keep the DB-backed numbers and report the financial data as incomplete.
+    // One deadline for every Creem call, so a slow Creem yields n/d instead of a function timeout.
+    const signal = AbortSignal.timeout(Number(Deno.env.get('ADMIN_METRICS_CREEM_TIMEOUT_MS')) || 8000);
     const reads = await Promise.allSettled([
-      creemList('transactions/search'),
-      creemList('subscriptions/search'),
-      creemList('discounts/search'),
+      creemList('transactions/search', signal),
+      creemList('subscriptions/search', signal),
+      creemList('discounts/search', signal),
     ]);
     const failures: unknown[] = reads.filter((r): r is PromiseRejectedResult => r.status === 'rejected').map((r) => r.reason);
     const value = (i: number): Row[] => reads[i].status === 'fulfilled' ? (reads[i] as PromiseFulfilledResult<Row[]>).value : [];
@@ -80,7 +82,7 @@ Deno.serve(async (req) => {
     const products: Record<string, Row> = {};
     if (!failures.length) {
       const ids = [...new Set(subs.map((s) => idOf(s.product)).filter((x): x is string => !!x))];
-      const got = await Promise.allSettled(ids.map((id) => creemRequest(`products/${encodeURIComponent(id)}`)));
+      const got = await Promise.allSettled(ids.map((id) => creemRequest(`products/${encodeURIComponent(id)}`, undefined, signal)));
       got.forEach((r, i) => { if (r.status === 'fulfilled') products[ids[i]] = r.value; else failures.push(r.reason); });
     }
     const complete = failures.length === 0;

@@ -66,6 +66,12 @@ export function toDate(v: unknown): Date {
   return new Date(String(v));
 }
 
+const isoOrNull = (v: unknown): string | null => {
+  if (v == null || v === '') return null;
+  const d = toDate(v);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+
 const PERIOD_MONTHS: Record<string, number> = { 'every-month': 1, 'every-three-months': 3, 'every-six-months': 6, 'every-year': 12 };
 
 /** Months per billing cycle of a Creem product, or null for one-time products. */
@@ -117,14 +123,16 @@ export function computeAdminMetrics(input: CreemInput, now = new Date()): AdminM
     }
   }
 
-  const settled = txns.filter((t) => SETTLED.has(t.status));
+  // a transaction without a usable date cannot be placed in a month: skip it rather than fail the whole page
+  const settled = txns.filter((t) => SETTLED.has(t.status) && !Number.isNaN(toDate(t.created_at).getTime()));
   m.completed_txns_all_time = settled.length;
   // the oldest invoice of each subscription is the new sale; later ones are renewals
   const firstBySub = new Map<string, Any>();
   for (const t of settled) {
-    if (t.type !== 'invoice' || !t.subscription) continue;
-    const prev = firstBySub.get(t.subscription);
-    if (!prev || toDate(t.created_at) < toDate(prev.created_at)) firstBySub.set(t.subscription, t);
+    const subId = idOf(t.subscription);
+    if (t.type !== 'invoice' || !subId) continue;
+    const prev = firstBySub.get(subId);
+    if (!prev || toDate(t.created_at) < toDate(prev.created_at)) firstBySub.set(subId, t);
   }
 
   const monthKeys: string[] = [];
@@ -136,7 +144,9 @@ export function computeAdminMetrics(input: CreemInput, now = new Date()): AdminM
     const v = num(t.amount_paid); const cur = t.currency ?? 'EUR'; const d = toDate(t.created_at);
     if (d >= startMonth) { if (v > 0) m.paid_txns_month++; else m.free_txns_month++; add(m.revenue_month, cur, v); }
     if (v <= 0) continue;
-    const refunded = Math.min(v, t.refunded_amount != null ? num(t.refunded_amount) : t.status === 'chargedBack' ? v : 0);
+    // refunded/chargedBack mean the whole value left, whatever refunded_amount says; partialRefund uses refunded_amount
+    const refunded = t.status === 'refunded' || t.status === 'chargedBack' ? v : Math.min(v, num(t.refunded_amount));
+    const subId = idOf(t.subscription);
     if (refunded > 0) {
       m.refunds_chargebacks_count++; add(m.refunds_chargebacks_all_time, cur, refunded);
       if (d >= startMonth) add(refundedMonth, cur, refunded);
@@ -144,16 +154,16 @@ export function computeAdminMetrics(input: CreemInput, now = new Date()): AdminM
     m.paid_txns_all_time++; add(m.revenue_all_time, cur, v);
     if (d >= since30) { m.paid_txns_30d++; add(m.revenue_30d, cur, v); }
     const bm = byMonth.get(monthKey(d)); if (bm) add(bm, cur, v);
-    const origin: TxnOrigin = t.type === 'invoice' && t.subscription
-      ? (firstBySub.get(t.subscription)?.id === t.id ? 'subscription_new' : 'subscription_recurring')
+    const origin: TxnOrigin = t.type === 'invoice' && subId
+      ? (firstBySub.get(subId)?.id === t.id ? 'subscription_new' : 'subscription_recurring')
       : 'one_time';
-    const uid = (t.subscription ? links.bySubscription[t.subscription] : undefined)
+    const uid = (subId ? links.bySubscription[subId] : undefined)
       ?? (t.order ? links.byOrder[idOf(t.order) ?? ''] : undefined)
       ?? links.byCustomer[idOf(t.customer) ?? ''] ?? null;
     // one-time (Packs) paid purchase in the last 30 days that was not fully refunded -> paying user
     if (uid && origin === 'one_time' && d >= since30 && refunded < v) paying.add(uid);
     m.paid_txns.push({ id: t.id, billed_at: d.toISOString(), currency: cur, total: v, refunded, origin,
-      subscription_id: t.subscription ?? null, discount_code: null, discount_amount: num(t.discount_amount) });
+      subscription_id: subId, discount_code: null, discount_amount: num(t.discount_amount) });
     m.recent_paid.push({ id: t.id, billed_at: d.toISOString(), currency: cur, total: v, origin, user_id: uid });
   }
 
@@ -164,8 +174,8 @@ export function computeAdminMetrics(input: CreemInput, now = new Date()): AdminM
     id: d.id, code: d.code ?? null, description: d.name ?? null, type: d.type,
     amount: String(d.type === 'percentage' ? (d.percentage ?? d.amount) : d.amount),
     currency: d.currency ?? null, status: d.status, recur: d.duration !== 'once', times_used: null,
-    usage_limit: d.max_redemptions ?? null, expires_at: d.expiry_date ?? null,
-    created_at: d.created_at ? toDate(d.created_at).toISOString() : '',
+    usage_limit: d.max_redemptions ?? null, expires_at: isoOrNull(d.expiry_date),
+    created_at: isoOrNull(d.created_at) ?? '',
   })).sort((a, b) => b.created_at.localeCompare(a.created_at));
   m.discounts_total = m.discounts.length;
   m.discounts_active = m.discounts.filter((d) => d.status === 'active' && (!d.expires_at || new Date(d.expires_at) > now)).length;
