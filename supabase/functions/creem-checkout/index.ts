@@ -10,6 +10,24 @@ const headers = {
 };
 const json = (body: unknown, status = 200) => Response.json(body, {status, headers});
 
+type Admin = ReturnType<typeof createClient>;
+
+/**
+ * Creem hosted checkouts expire. Returns the attempt id when Creem reports the stored
+ * session as expired; null when it is still usable or its status cannot be read
+ * (then the stored link is reused, as before).
+ */
+async function expiredAttempt(admin: Admin, url: string): Promise<string | null> {
+  try {
+    const {data, error} = await admin.from('creem_checkouts').select('attempt_id,checkout_id').eq('checkout_url', url).maybeSingle();
+    if (error || !data?.checkout_id) return null;
+    const checkout = await creemRequest('checkouts?checkout_id=' + encodeURIComponent(data.checkout_id));
+    return checkout?.status === 'expired' ? data.attempt_id : null;
+  } catch {
+    return null;
+  }
+}
+
 Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response(null,{headers});
   if (req.method !== 'POST') return json({},405);
@@ -51,11 +69,23 @@ Deno.serve(async req => {
       const grace = await admin.rpc('expire_paddle_grace', {p_user:user.id});
       if (grace.error) console.error('creem-checkout paddle grace check failed', {name:grace.error.name ?? 'Error'});
     }
-    const reservation = await admin.rpc('reserve_creem_checkout', {
+    const reserve = () => admin.rpc('reserve_creem_checkout', {
       p_user:user.id, p_email:user.email, p_hash:hash, p_price:input.billing === 'packs' ? 'packs' : 'pro_' + input.billing,
       p_product:product, p_environment:environment, p_code:code,
     });
+    let reservation = await reserve();
     if (reservation.error) throw reservation.error;
+    if (reservation.data?.existing && reservation.data.url) {
+      // A stored link whose Creem session expired would show the buyer "Your payment has expired"
+      // on every retry. Close that attempt and reserve again, which opens a fresh checkout.
+      const stale = await expiredAttempt(admin, reservation.data.url);
+      if (stale) {
+        const closed = await admin.from('checkout_attempts').update({status:'expired'}).eq('id',stale);
+        if (closed.error) return json({reason:'checkout_unavailable'},503);
+        reservation = await reserve();
+        if (reservation.error) throw reservation.error;
+      }
+    }
     const {reason,existing,url,attempt} = reservation.data;
     if (reason) return json({reason});
     if (existing) return url ? json({url:hostedUrl(url)}) : json({reason:'checkout_unavailable'});
