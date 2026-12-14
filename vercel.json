@@ -6,12 +6,12 @@
   "redirects": [
     {
       "source": "/checkout",
-      "destination": "/pricing",
+      "destination": "/pricing?intent=packs",
       "statusCode": 307
     },
     {
       "source": "/checkout/",
-      "destination": "/pricing",
+      "destination": "/pricing?intent=packs",
       "statusCode": 307
     },
     {

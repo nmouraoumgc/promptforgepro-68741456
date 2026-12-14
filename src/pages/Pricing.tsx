@@ -143,7 +143,7 @@ export default function Pricing() {
     }
 
     if (planId === 'packs') {
-      if (!user) { navigate('/login?redirect=' + encodeURIComponent('/pricing')); return; }
+      if (!user) { navigate('/login?redirect=' + encodeURIComponent('/pricing?intent=packs')); return; }
       setIsLoadingPacks(true);
       try {
         const {data,error} = await supabase.functions.invoke('creem-checkout', { body: {billing:'packs'} });
