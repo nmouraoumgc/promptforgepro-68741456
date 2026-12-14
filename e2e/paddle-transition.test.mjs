@@ -141,7 +141,11 @@ function checkoutClient(db, userN, calls) {
       if (table === 'checkout_attempts') return { update: data => ({ eq: async (field, aid) => {
         await db.query('update checkout_attempts set status=$1 where id=$2', [data.status, aid]); return { error: null }; } }) };
       assert.equal(table, 'creem_checkouts');
-      return { update: data => ({ eq: (field, aid) => ({ select: () => ({ single: async () => {
+      return { select: () => ({ eq: (field, url) => ({ maybeSingle: async () => {
+        assert.equal(field, 'checkout_url');
+        return { data: (await db.query('select attempt_id,checkout_id from creem_checkouts where checkout_url=$1', [url])).rows[0] ?? null, error: null };
+      } }) }),
+      update: data => ({ eq: (field, aid) => ({ select: () => ({ single: async () => {
         await db.query('update creem_checkouts set checkout_id=$1,checkout_url=$2 where attempt_id=$3', [data.checkout_id, data.checkout_url, aid]);
         return { error: null };
       } }) }) }) };
@@ -149,9 +153,16 @@ function checkoutClient(db, userN, calls) {
   };
 }
 let checkoutSeq = 0;
+// Creem status of each hosted checkout session (GET /v1/checkouts); unknown ids are 'pending'.
+const checkoutStatus = new Map();
 function transport(seen, percentage = 50) {
   return async (url, init) => {
     const { pathname, searchParams } = new URL(url);
+    if (pathname === '/v1/checkouts' && init.method === 'GET') {
+      const st = checkoutStatus.get(searchParams.get('checkout_id')) ?? 'pending';
+      if (st === 'error') return new Response('{}', { status: 500 });
+      return Response.json({ id: searchParams.get('checkout_id'), status: st });
+    }
     if (pathname === '/v1/products/prod_monthly') return Response.json({ id: 'prod_monthly', price: 900, currency: 'EUR', billing_type: 'recurring', billing_period: 'every-month' });
     if (pathname === '/v1/products/prod_annual') return Response.json({ id: 'prod_annual', price: 9000, currency: 'EUR', billing_type: 'recurring', billing_period: 'every-year' });
     if (pathname === '/v1/discounts') return Response.json({ code: searchParams.get('discount_code'), status: 'active', type: 'percentage', duration: 'once', percentage, applies_to_products: ['prod_monthly'] });
@@ -207,6 +218,36 @@ test('creem-checkout: stale Paddle Pro after grace can buy with FOUNDER50; in gr
     const ph = await run(14, { billing: 'monthly', discountCode: 'PRODUCTHUNT20' }, 20);
     assert.ok(ph.res.url?.startsWith('https://checkout.creem.io/'));
     assert.equal(ph.seen[0].discount_code, 'PRODUCTHUNT20');
+  } finally { await db.close(); }
+});
+
+test('creem-checkout: an expired Creem checkout is never handed out again; a pending one is reused', async () => {
+  const db = await setupDb();
+  try {
+    await db.exec(await migration(GRACE));
+    await addUser(db, 21, 'free');
+    const run = async () => {
+      const calls = [], seen = [];
+      const h = await loadEdge('supabase/functions/creem-checkout/index.ts', { env, clientFactory: () => checkoutClient(db, 21, calls), fetch: transport(seen) });
+      return { res: await buy(h, { billing: 'monthly' }, '192.0.2.21'), seen };
+    };
+    const first = await run();
+    const firstId = first.res.url.split('/').pop();
+    // Still pending at Creem: same link, no new checkout.
+    const again = await run();
+    assert.equal(again.res.url, first.res.url);
+    assert.equal(again.seen.length, 0);
+    // Creem unreachable: keep today's behaviour (reuse), never fail the buyer on a status check.
+    checkoutStatus.set(firstId, 'error');
+    assert.equal((await run()).res.url, first.res.url);
+    // Expired at Creem: a fresh checkout, and the old attempt is closed as expired.
+    checkoutStatus.set(firstId, 'expired');
+    const fresh = await run();
+    assert.ok(fresh.res.url?.startsWith('https://checkout.creem.io/'));
+    assert.notEqual(fresh.res.url, first.res.url);
+    assert.equal(fresh.seen.length, 1);
+    const statuses = (await db.query('select a.status from checkout_attempts a join creem_checkouts c on c.attempt_id=a.id where a.user_id=$1 order by a.created_at', [id(21)])).rows.map(r => r.status);
+    assert.deepEqual(statuses, ['expired', 'initiated']);
   } finally { await db.close(); }
 });
 
