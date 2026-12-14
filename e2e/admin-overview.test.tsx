@@ -19,6 +19,8 @@ const base: AdminMetrics = {
   paid_txns_all_time: 1, refunds_chargebacks_all_time: {}, refunds_chargebacks_count: 0, paying_user_ids: ['u1'],
   revenue_by_month: [], recent_paid: [], completed_txns_all_time: 1, paid_txns: [], discounts: [], discounts_active: 0, discounts_total: 0,
   provider_health: { creem: 'ok' }, financial_data_complete: true, creem_error: null, provider_subscriptions: { creem: 1, creem_active: 1 },
+  fees_creem_all_time: {}, fees_creem_month: {}, fees_data_available: false,
+  fees_missing_source: 'Creem Transaction API: no platform_fee field',
 };
 
 const renderers: ReactTestRenderer[] = [];
@@ -69,5 +71,38 @@ describe('AdminOverview with Creem metrics', () => {
   it('final review: shows the revenue chart when Creem data is complete', async () => {
     const r = await render(base);
     expect(JSON.stringify(r.toJSON())).toContain('"data-chart":"revenue"');
+  });
+
+  it('shows Creem fees as n/d and clarifies net is after refunds only when fee field is missing', async () => {
+    const all = strings(await render(base));
+    const text = all.join(' ');
+    expect(text).toMatch(/Taxas Creem/);
+    expect(text).toMatch(/Líquido após reembolsos/);
+    expect(text).toMatch(/Taxas Creem indisponíveis/);
+    expect(text).not.toMatch(/3,?9\s*%/);
+  });
+
+  it('shows Creem fee totals when every transaction exposes an explicit fee field', async () => {
+    const all = strings(await render({
+      ...base,
+      fees_data_available: true,
+      fees_missing_source: null,
+      fees_creem_all_time: { EUR: 114 },
+    }));
+    const text = all.join(' ');
+    expect(text).not.toMatch(/Taxas Creem indisponíveis/);
+    expect(all.some((s) => /^1,14\s€$/.test(s))).toBe(true);
+  });
+
+  it('distinguishes partial fee coverage from a total schema gap', async () => {
+    const all = strings(await render({
+      ...base,
+      fees_data_available: false,
+      fees_missing_source: 'Partial Creem fee fields on transactions; refusing incomplete fee totals (no estimation).',
+      fees_creem_all_time: {},
+    }));
+    const text = all.join(' ');
+    expect(text).toMatch(/só algumas transações expõem campo de taxa/);
+    expect(text).not.toMatch(/não expõe o campo de comissão/);
   });
 });

@@ -48,15 +48,21 @@ export interface AdminMetrics {
   revenue_30d: Money;
   paid_txns_30d: number;
   revenue_all_time: Money;
+  /** Net of refunds/chargebacks only; not after Creem platform fees. */
   revenue_all_time_net: Money;
   paid_txns_all_time: number;
   refunds_chargebacks_all_time: Money;
   refunds_chargebacks_count: number;
+  /** Explicit Creem fees when fees_data_available; otherwise empty (never estimated). */
+  fees_creem_all_time?: Money;
+  fees_creem_month?: Money;
+  fees_data_available?: boolean;
+  fees_missing_source?: string | null;
   paying_user_ids: string[];
   revenue_by_month: { month: string; amounts: Money }[];
   recent_paid: { id: string; billed_at: string; currency: string; total: number; origin: string; user_id: string | null }[];
   completed_txns_all_time: number;
-  paid_txns: { id: string; billed_at: string; currency: string; total: number; refunded: number; origin: string; subscription_id: string | null; discount_code: string | null; discount_amount?: number }[];
+  paid_txns: { id: string; billed_at: string; currency: string; total: number; refunded: number; origin: string; subscription_id: string | null; discount_code: string | null; discount_amount?: number; fee?: number | null }[];
   discounts: { id: string; code: string | null; description: string | null; type: string; amount: string; currency: string | null; status: string; recur: boolean; times_used: number | null; usage_limit: number | null; expires_at: string | null; created_at: string }[];
   discounts_active: number;
   discounts_total: number;
@@ -177,6 +183,25 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
         </Card>
       )}
 
+      {metrics && financialsAvailable && metrics.fees_data_available === false && (
+        <Card className="border-amber-500/50">
+          <CardContent className="py-3 flex items-center gap-2 text-sm text-amber-600">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            {(() => {
+              const partial = (metrics.fees_missing_source ?? '').startsWith('Partial');
+              if (isEnglish) {
+                return partial
+                  ? 'Creem fees unavailable: only some transactions expose an explicit fee field; totals refused (no estimation). Net below is after refunds only.'
+                  : 'Creem fees unavailable: Transaction API has no platform fee field. Net below is after refunds only, not after Creem commissions. No fixed % is applied.';
+              }
+              return partial
+                ? 'Taxas Creem indisponíveis: só algumas transações expõem campo de taxa explícito; totais recusados (sem estimativa). O líquido abaixo é só após reembolsos.'
+                : 'Taxas Creem indisponíveis: a API de transações não expõe o campo de comissão. O líquido abaixo é só após reembolsos, não após comissões Creem. Nenhuma % fixa é aplicada.';
+            })()}
+          </CardContent>
+        </Card>
+      )}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         <KpiCard
@@ -199,16 +224,16 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
         />
         <KpiCard
           icon={Euro}
-          label={isEnglish ? 'Revenue this month' : 'Receita este mês'}
+          label={isEnglish ? 'Gross this month' : 'Bruto este mês'}
           value={metrics && financialsAvailable ? fmtMoney(metrics.revenue_month) : na}
           sub={metrics && financialsAvailable ? (isEnglish
-            ? `${metrics.paid_txns_month} paid · ${metrics.free_txns_month} at 0 · net ${fmtMoney(metrics.revenue_month_net)}`
-            : `${metrics.paid_txns_month} pagas · ${metrics.free_txns_month} a 0 · líquido ${fmtMoney(metrics.revenue_month_net)}`) : undefined}
+            ? `${metrics.paid_txns_month} paid · ${metrics.free_txns_month} at 0 · after refunds ${fmtMoney(metrics.revenue_month_net)}`
+            : `${metrics.paid_txns_month} pagas · ${metrics.free_txns_month} a 0 · após reembolsos ${fmtMoney(metrics.revenue_month_net)}`) : undefined}
           accent="info"
         />
         <KpiCard
           icon={ShoppingCart}
-          label={isEnglish ? 'Revenue (net)' : 'Receita (líquida)'}
+          label={isEnglish ? 'Net after refunds' : 'Líquido após reembolsos'}
           value={metrics && financialsAvailable ? fmtMoney(metrics.revenue_all_time_net) : na}
           sub={metrics ? (isEnglish
             ? financialsAvailable ? `gross ${fmtMoney(metrics.revenue_all_time)} · ${metrics.paid_txns_all_time} paid · ${metrics.refunds_chargebacks_count} refunds/chargebacks` : 'Creem financial data unavailable'
@@ -225,7 +250,7 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
       </div>
 
       {/* Secondary KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-7 gap-4">
         <SmallStat icon={Crown} label={isEnglish ? 'Prompt Packs (plan)' : 'Prompt Packs (plano)'} value={counts?.premium ?? na} />
         <SmallStat icon={Sparkles} label={isEnglish ? 'Pro (flag)' : 'Pro (flag)'} value={counts?.pro ?? na} />
         <SmallStat icon={Users} label={isEnglish ? 'Paying users' : 'Pagantes'} value={stats.payingUsers ?? na} />
@@ -239,6 +264,15 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
           icon={AlertTriangle}
           label={isEnglish ? 'Refunds/chargebacks' : 'Reembolsos/chargebacks'}
           value={metrics && financialsAvailable ? fmtMoney(metrics.refunds_chargebacks_all_time) : na}
+        />
+        <SmallStat
+          icon={Euro}
+          label={isEnglish ? 'Creem fees' : 'Taxas Creem'}
+          value={
+            metrics && financialsAvailable && metrics.fees_data_available
+              ? fmtMoney(metrics.fees_creem_all_time)
+              : na
+          }
         />
       </div>
 

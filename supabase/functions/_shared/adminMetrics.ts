@@ -1,7 +1,19 @@
 // Pure computation of admin revenue metrics from raw Creem API objects (no Deno/Node deps, unit-testable).
 // Amounts are in minor units (cents) per currency. Nothing here ever touches secrets or personal data.
+//
+// Formulas (Creem current / Paddle historical stays out of these figures):
+//   bruto  = sum(amount_paid) of settled txns
+//   reembolsos = refunded/chargedBack amounts
+//   líquido (após reembolsos) = bruto - reembolsos  ← NOT merchant net after Creem platform fees
+//   taxas Creem = sum of an explicit fee field on each txn, only when every paid txn exposes one
+// Documented Creem Transaction schema (Dec 2026): amount, amount_paid, discount_amount, tax_amount,
+// refunded_amount. No platform_fee / fee_amount. Pricing pages quote 3.9%+0.40; that rate is NEVER applied here.
 
 export type Money = Record<string, number>; // currency -> cents
+
+/** Documented gap: Creem Transaction API has no fee field as of this constant's date. */
+export const CREEM_FEES_MISSING_SOURCE =
+  'Creem Transaction API (GET /v1/transactions, /v1/transactions/search): no platform_fee/fee_amount in schema; only amount, amount_paid, discount_amount, tax_amount, refunded_amount.';
 
 export interface AdminMetrics {
   generated_at: string;
@@ -12,16 +24,23 @@ export interface AdminMetrics {
   active_subs: number;        // every active/trialing/past_due/scheduled_cancel sub in Creem
   zero_charge_active_subs: number; // active subs whose last transaction was 0 (e.g. 100% codes)
   revenue_month: Money;       // gross paid transactions created this calendar month (UTC)
-  revenue_month_net: Money;   // minus refunded/charged-back amounts of those transactions
+  revenue_month_net: Money;   // bruto minus refunded/charged-back amounts of those transactions (not after Creem fees)
   paid_txns_month: number;
   free_txns_month: number;
   revenue_30d: Money;
   paid_txns_30d: number;
   revenue_all_time: Money;
-  revenue_all_time_net: Money;
+  revenue_all_time_net: Money; // bruto minus refunds/chargebacks all-time (not after Creem fees)
   paid_txns_all_time: number;
   refunds_chargebacks_all_time: Money;
   refunds_chargebacks_count: number;
+  /** Sum of explicit Creem fee fields when fees_data_available; otherwise {}. Never estimated. */
+  fees_creem_all_time: Money;
+  fees_creem_month: Money;
+  /** True only when every settled paid txn exposes an explicit fee field (never a fixed %). */
+  fees_data_available: boolean;
+  /** Human-readable origin of the fee gap when fees_data_available is false. */
+  fees_missing_source: string | null;
   paying_user_ids: string[];  // supabase user ids currently paying
   revenue_by_month: { month: string; amounts: Money }[]; // last 6 months, gross
   recent_paid: { id: string; billed_at: string; currency: string; total: number; origin: TxnOrigin; user_id: string | null }[];
@@ -43,8 +62,22 @@ export function toSignupMonths(rows: Any[] | null | undefined): SignupMonth[] {
 }
 
 export type TxnOrigin = 'one_time' | 'subscription_new' | 'subscription_recurring';
-export interface PaidTxn { id: string; billed_at: string; currency: string; total: number; refunded: number; origin: TxnOrigin; subscription_id: string | null; discount_code: string | null; discount_amount: number }
+export interface PaidTxn {
+  id: string; billed_at: string; currency: string; total: number; refunded: number; origin: TxnOrigin;
+  subscription_id: string | null; discount_code: string | null; discount_amount: number;
+  /** Explicit Creem fee in cents when the txn object exposes one; null if absent (never estimated). */
+  fee: number | null;
+}
 export interface DiscountInfo { id: string; code: string | null; description: string | null; type: string; amount: string; currency: string | null; status: string; recur: boolean; times_used: number | null; usage_limit: number | null; expires_at: string | null; created_at: string }
+
+/** Prefer documented-or-plausible fee field names; return null when none are present (do not estimate). */
+const FEE_FIELDS = ['platform_fee', 'fee_amount', 'transaction_fee', 'creem_fee', 'fee'] as const;
+export function explicitCreemFee(t: Any): number | null {
+  for (const f of FEE_FIELDS) {
+    if (t?.[f] != null && t[f] !== '') return num(t[f]);
+  }
+  return null;
+}
 
 /** Creem id -> Supabase user_id, built from our own tables (never from emails). */
 export interface CreemLinks {
@@ -98,11 +131,15 @@ export function computeAdminMetrics(input: CreemInput, now = new Date()): AdminM
     generated_at: now.toISOString(), mrr_paid: {}, mrr_paid_subs: 0, mrr_forecast: {}, mrr_forecast_subs: 0,
     active_subs: 0, zero_charge_active_subs: 0, revenue_month: {}, revenue_month_net: {}, paid_txns_month: 0,
     free_txns_month: 0, revenue_30d: {}, paid_txns_30d: 0, revenue_all_time: {}, revenue_all_time_net: {},
-    paid_txns_all_time: 0, refunds_chargebacks_all_time: {}, refunds_chargebacks_count: 0, paying_user_ids: [],
+    paid_txns_all_time: 0, refunds_chargebacks_all_time: {}, refunds_chargebacks_count: 0,
+    fees_creem_all_time: {}, fees_creem_month: {}, fees_data_available: false, fees_missing_source: CREEM_FEES_MISSING_SOURCE,
+    paying_user_ids: [],
     revenue_by_month: [], recent_paid: [], completed_txns_all_time: 0, paid_txns: [],
     discounts: [], discounts_active: 0, discounts_total: 0, signups_by_month: [],
   };
   const paying = new Set<string>();
+  let paidWithFee = 0;
+  let paidMissingFee = 0;
 
   for (const s of subs) {
     if (!ACTIVE.has(s.status)) continue;
@@ -154,6 +191,13 @@ export function computeAdminMetrics(input: CreemInput, now = new Date()): AdminM
     m.paid_txns_all_time++; add(m.revenue_all_time, cur, v);
     if (d >= since30) { m.paid_txns_30d++; add(m.revenue_30d, cur, v); }
     const bm = byMonth.get(monthKey(d)); if (bm) add(bm, cur, v);
+    const fee = explicitCreemFee(t);
+    if (fee == null) paidMissingFee++;
+    else {
+      paidWithFee++;
+      add(m.fees_creem_all_time, cur, fee);
+      if (d >= startMonth) add(m.fees_creem_month, cur, fee);
+    }
     const origin: TxnOrigin = t.type === 'invoice' && subId
       ? (firstBySub.get(subId)?.id === t.id ? 'subscription_new' : 'subscription_recurring')
       : 'one_time';
@@ -163,7 +207,7 @@ export function computeAdminMetrics(input: CreemInput, now = new Date()): AdminM
     // one-time (Packs) paid purchase in the last 30 days that was not fully refunded -> paying user
     if (uid && origin === 'one_time' && d >= since30 && refunded < v) paying.add(uid);
     m.paid_txns.push({ id: t.id, billed_at: d.toISOString(), currency: cur, total: v, refunded, origin,
-      subscription_id: subId, discount_code: null, discount_amount: num(t.discount_amount) });
+      subscription_id: subId, discount_code: null, discount_amount: num(t.discount_amount), fee });
     m.recent_paid.push({ id: t.id, billed_at: d.toISOString(), currency: cur, total: v, origin, user_id: uid });
   }
 
@@ -184,6 +228,19 @@ export function computeAdminMetrics(input: CreemInput, now = new Date()): AdminM
   for (const [cur, v] of Object.entries(refundedMonth)) m.revenue_month_net[cur] = (m.revenue_month_net[cur] ?? 0) - v;
   for (const [cur, v] of Object.entries(m.revenue_all_time)) m.revenue_all_time_net[cur] = v;
   for (const [cur, v] of Object.entries(m.refunds_chargebacks_all_time)) m.revenue_all_time_net[cur] = (m.revenue_all_time_net[cur] ?? 0) - v;
+
+  // Fees only when every paid txn carries an explicit field. Partial coverage or zero paid txns → unavailable.
+  if (paidWithFee > 0 && paidMissingFee === 0) {
+    m.fees_data_available = true;
+    m.fees_missing_source = null;
+  } else {
+    m.fees_data_available = false;
+    m.fees_creem_all_time = {};
+    m.fees_creem_month = {};
+    m.fees_missing_source = paidWithFee > 0 && paidMissingFee > 0
+      ? 'Partial Creem fee fields on transactions; refusing incomplete fee totals (no estimation).'
+      : CREEM_FEES_MISSING_SOURCE;
+  }
 
   m.revenue_by_month = monthKeys.map((k) => ({ month: k, amounts: byMonth.get(k)! }));
   m.paying_user_ids = [...paying];

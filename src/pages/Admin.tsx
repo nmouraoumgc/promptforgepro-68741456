@@ -355,7 +355,12 @@ export default function Admin() {
                   <p className="text-sm text-muted-foreground">{isEnglish ? 'Paid purchases' : 'Compras (pagas)'}</p>
                   {metrics?.financial_data_complete && (
                     <p className="text-xs text-muted-foreground">
-                      {isEnglish ? 'gross' : 'bruto'} {fmtMoney(metrics.revenue_all_time)} · {isEnglish ? 'net' : 'líquido'} {fmtMoney(metrics.revenue_all_time_net)}
+                      {isEnglish ? 'gross' : 'bruto'} {fmtMoney(metrics.revenue_all_time)}
+                      {' · '}
+                      {isEnglish ? 'after refunds' : 'após reembolsos'} {fmtMoney(metrics.revenue_all_time_net)}
+                      {' · '}
+                      {isEnglish ? 'Creem fees' : 'taxas Creem'}{' '}
+                      {metrics.fees_data_available ? fmtMoney(metrics.fees_creem_all_time) : 'n/d'}
                     </p>
                   )}
                 </div>
