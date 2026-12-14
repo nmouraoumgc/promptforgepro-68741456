@@ -91,11 +91,7 @@ export function UpgradePrompt({
     : (isEnglish ? "You're using PromptForge Pro as a professional tool. The Pro plan unlocks advanced control." : 'Estás a usar o PromptForge Pro como ferramenta profissional. O plano Pro desbloqueia controlo avançado.');
 
   const handleUpgrade = () => {
-    if (isPremium) {
-      navigate('/checkout');
-    } else {
-      navigate('/pricing');
-    }
+    navigate('/pricing');
   };
   
   if (compact) {

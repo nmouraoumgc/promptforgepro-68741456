@@ -26,7 +26,6 @@ const PromptPacks = lazy(() => import("@/pages/PromptPacks"));
 const PackDetail = lazy(() => import("@/pages/PackDetail"));
 const Settings = lazy(() => import("@/pages/Settings"));
 const Pricing = lazy(() => import("@/pages/Pricing"));
-const Checkout = lazy(() => import("@/pages/Checkout"));
 const PurchaseSuccess = lazy(() => import("@/pages/PurchaseSuccess"));
 const SubscriptionSuccess = lazy(() => import("@/pages/SubscriptionSuccess"));
 const Login = lazy(() => import("@/pages/Login"));
@@ -97,7 +96,8 @@ const App = () => (
             <Route path="/packs" element={<PromptPacks />} />
             <Route path="/packs/:slug" element={<PackDetail />} />
             <Route path="/settings" element={<Settings />} />
-            <Route path="/checkout" element={<Checkout />} />
+            {/* Legacy Paddle Packs checkout: send buyers to Creem pricing CTAs. */}
+            <Route path="/checkout" element={<Navigate to="/pricing" replace />} />
             <Route path="/purchase-success" element={<PurchaseSuccess />} />
             <Route path="/subscription-success" element={<SubscriptionSuccess />} />
             <Route path="/account" element={<Account />} />

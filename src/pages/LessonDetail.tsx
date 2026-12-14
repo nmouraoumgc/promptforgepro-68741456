@@ -113,7 +113,7 @@ export default function LessonDetail() {
               </p>
             </div>
             <div className="flex flex-col sm:flex-row gap-2 justify-center">
-              <Button asChild variant="outline"><Link to="/checkout">{isEnglish ? 'Buy Prompt Packs' : 'Comprar Prompt Packs'}</Link></Button>
+              <Button asChild variant="outline"><Link to="/pricing">{isEnglish ? 'Buy Prompt Packs' : 'Comprar Prompt Packs'}</Link></Button>
               <Button asChild data-testid="lesson-upsell"><Link to="/pricing"><Sparkles className="h-4 w-4 mr-2" />{isEnglish ? 'See Pro' : 'Ver Pro'}</Link></Button>
               {!user && <Button asChild variant="outline"><Link to="/login">{isEnglish ? 'I already have access: sign in' : 'Já tenho acesso: iniciar sessão'}</Link></Button>}
             </div>
