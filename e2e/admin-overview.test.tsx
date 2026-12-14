@@ -93,4 +93,16 @@ describe('AdminOverview with Creem metrics', () => {
     expect(text).not.toMatch(/Taxas Creem indisponíveis/);
     expect(all.some((s) => /^1,14\s€$/.test(s))).toBe(true);
   });
+
+  it('distinguishes partial fee coverage from a total schema gap', async () => {
+    const all = strings(await render({
+      ...base,
+      fees_data_available: false,
+      fees_missing_source: 'Partial Creem fee fields on transactions; refusing incomplete fee totals (no estimation).',
+      fees_creem_all_time: {},
+    }));
+    const text = all.join(' ');
+    expect(text).toMatch(/só algumas transações expõem campo de taxa/);
+    expect(text).not.toMatch(/não expõe o campo de comissão/);
+  });
 });

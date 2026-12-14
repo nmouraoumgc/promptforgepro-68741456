@@ -187,9 +187,17 @@ export function AdminOverview({ counts, metrics, metricsError }: Props) {
         <Card className="border-amber-500/50">
           <CardContent className="py-3 flex items-center gap-2 text-sm text-amber-600">
             <AlertTriangle className="h-4 w-4 shrink-0" />
-            {isEnglish
-              ? 'Creem fees unavailable: Transaction API has no platform fee field. Net below is after refunds only, not after Creem commissions. No fixed % is applied.'
-              : 'Taxas Creem indisponíveis: a API de transações não expõe o campo de comissão. O líquido abaixo é só após reembolsos, não após comissões Creem. Nenhuma % fixa é aplicada.'}
+            {(() => {
+              const partial = (metrics.fees_missing_source ?? '').startsWith('Partial');
+              if (isEnglish) {
+                return partial
+                  ? 'Creem fees unavailable: only some transactions expose an explicit fee field; totals refused (no estimation). Net below is after refunds only.'
+                  : 'Creem fees unavailable: Transaction API has no platform fee field. Net below is after refunds only, not after Creem commissions. No fixed % is applied.';
+              }
+              return partial
+                ? 'Taxas Creem indisponíveis: só algumas transações expõem campo de taxa explícito; totais recusados (sem estimativa). O líquido abaixo é só após reembolsos.'
+                : 'Taxas Creem indisponíveis: a API de transações não expõe o campo de comissão. O líquido abaixo é só após reembolsos, não após comissões Creem. Nenhuma % fixa é aplicada.';
+            })()}
           </CardContent>
         </Card>
       )}
