@@ -172,7 +172,7 @@ export default function Plans() {
                       );
                     })}
                     {!isCurrentPlan && plan !== 'free' && plan !== 'premium' && !(plan === 'packs' && (currentPlan === 'pro' || currentPlan === 'premium')) && (
-                      <Button className="w-full mt-4" variant={plan === 'packs' ? 'default' : 'outline'} onClick={() => navigate('/pricing')}>
+                      <Button className="w-full mt-4" variant={plan === 'packs' ? 'default' : 'outline'} onClick={() => navigate(plan === 'packs' ? '/pricing?intent=packs' : '/pricing')}>
                         {plan === 'packs' ? t('plans.unlock') : t('plans.viewDetails')}
                       </Button>
                     )}

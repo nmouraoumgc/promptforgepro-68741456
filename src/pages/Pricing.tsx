@@ -68,13 +68,16 @@ export default function Pricing() {
     if (/^[A-Z0-9-]{3,32}$/.test(c)) { saveCampaignCode(c); setUrlCode(c); }
   }, [searchParams]);
 
+  // Packs upsells use /pricing?intent=packs so a stored Pro campaign code does not steal the CTA.
+  const packsIntent = (searchParams.get('intent') || '').toLowerCase() === 'packs';
+
   const [autoOpened, setAutoOpened] = useState(false);
   useEffect(() => {
-    if (!PAID_CHECKOUT_ENABLED || !urlCode || autoOpened || authLoading || !user || currentPlan === 'pro' || currentPlan === 'premium') return;
+    if (!PAID_CHECKOUT_ENABLED || !urlCode || autoOpened || authLoading || !user || packsIntent || currentPlan === 'pro' || currentPlan === 'premium') return;
     setAutoOpened(true);
     setProPromoInput(urlCode);
     setShowProPromoDialog(true);
-  }, [urlCode, autoOpened, authLoading, user, currentPlan]);
+  }, [urlCode, autoOpened, authLoading, user, packsIntent, currentPlan]);
 
   const mainPlans: PricingPlan[] = [
     {

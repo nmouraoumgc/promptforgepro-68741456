@@ -96,8 +96,8 @@ const App = () => (
             <Route path="/packs" element={<PromptPacks />} />
             <Route path="/packs/:slug" element={<PackDetail />} />
             <Route path="/settings" element={<Settings />} />
-            {/* Legacy Paddle Packs checkout: send buyers to Creem pricing CTAs. */}
-            <Route path="/checkout" element={<Navigate to="/pricing" replace />} />
+            {/* Legacy Paddle Packs checkout: send buyers to Creem Packs pricing (not Pro promo). */}
+            <Route path="/checkout" element={<Navigate to="/pricing?intent=packs" replace />} />
             <Route path="/purchase-success" element={<PurchaseSuccess />} />
             <Route path="/subscription-success" element={<SubscriptionSuccess />} />
             <Route path="/account" element={<Account />} />
