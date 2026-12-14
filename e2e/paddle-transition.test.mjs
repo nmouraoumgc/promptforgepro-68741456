@@ -338,3 +338,69 @@ test('PADDLE_TRANSITION copy: English only, UTC dates, 48h grace, FOUNDER50, no 
   assert.ok(m.html.includes('lang="en"'));
   assert.ok(m.html.includes('FOUNDER50') && m.html.includes('&amp;r=x&quot;y'));
 });
+
+// ---- PADDLE_TRANSITION_FOLLOWUP: second notice, only to accounts that got the first one ----
+function followupFixtures() {
+  const t = fixtures();
+  // First notice sent to 21, 22 (later unsubscribed), 25 (now on Creem), 27 (manual Pro) and 28. Never to 24 (payer).
+  t.campaign_sends = [21, 22, 25, 27, 28].map((n, i) => ({ id: 'first-' + i, campaign: 'PADDLE_TRANSITION', user_id: id(n), status: 'sent' }));
+  return t;
+}
+
+test('PADDLE_TRANSITION_FOLLOWUP: only first-notice recipients, own flag, exact count required, sends once', async () => {
+  const tables = followupFixtures(); const rpcCalls = []; const mails = [];
+  const net = async (url, init) => { assert.equal(url, 'https://api.resend.com/emails'); mails.push({ body: JSON.parse(init.body), key: init.headers['Idempotency-Key'] }); return Response.json({ id: 're_' + mails.length }); };
+  const load = (extraEnv = {}) => loadEdge('supabase/functions/paddle-transition-email/index.ts',
+    { env: { SUPABASE_SERVICE_ROLE_KEY: 'svc', RESEND_API_KEY: 're_local', ...extraEnv }, clientFactory: () => memoryClient(tables, rpcCalls), fetch: net });
+  const call = (h, body) => h(new Request('https://qa.invalid', { method: 'POST', headers: { Authorization: 'Bearer svc' }, body: JSON.stringify(body) })).then(async r => ({ status: r.status, body: await r.json() }));
+
+  const h = await load({ PADDLE_TRANSITION_EMAILS_ENABLED: 'true' });
+  const dry = await call(h, { campaign: 'followup' });
+  assert.equal(dry.status, 200);
+  assert.equal(dry.body.dry_run, true);
+  assert.equal(dry.body.campaign, 'PADDLE_TRANSITION_FOLLOWUP');
+  assert.equal(dry.body.first_notice_sent, 5);
+  assert.equal(dry.body.due_now, 2);
+  assert.deepEqual(dry.body.skipped, { unsubscribed: 1, has_creem: 1, active_override: 1 });
+  assert.equal(JSON.stringify(dry.body).includes('@'), false);
+
+  // The old campaign flag does not open this one.
+  const blocked = await call(h, { campaign: 'followup', action: 'send', dry_run: false, expect: 2 });
+  assert.equal(blocked.status, 409); assert.equal(blocked.body.error, 'disabled'); assert.equal(mails.length, 0);
+
+  const live = await load({ PADDLE_FOLLOWUP_EMAILS_ENABLED: 'true' });
+  const mismatch = await call(live, { campaign: 'followup', action: 'send', dry_run: false, expect: 3 });
+  assert.equal(mismatch.status, 409); assert.equal(mismatch.body.error, 'count_mismatch'); assert.equal(mails.length, 0);
+  const missing = await call(live, { campaign: 'followup', action: 'send', dry_run: false });
+  assert.equal(missing.status, 409); assert.equal(missing.body.error, 'count_mismatch');
+
+  const sent = await call(live, { campaign: 'followup', action: 'send', dry_run: false, expect: 2 });
+  assert.equal(sent.status, 200); assert.equal(sent.body.sent, 2);
+  assert.deepEqual(mails.map(m => m.body.to[0]).sort(), ['u21@example.test', 'u28@example.test']);
+  assert.ok(mails.every(m => m.key.startsWith('PADDLE_TRANSITION_FOLLOWUP-')));
+  assert.ok(mails.every(m => m.body.subject === 'Your 50% off Pro is still waiting (until 31 December)'));
+  assert.ok(mails[0].body.html.includes('/pricing?code=FOUNDER50&amp;billing=monthly&amp;c=PADDLE_TRANSITION_FOLLOWUP'));
+  assert.ok(mails[0].body.headers['List-Unsubscribe'].includes('/functions/v1/unsubscribe?t='));
+  // The first campaign's rows are untouched.
+  assert.equal(tables.campaign_sends.filter(r => r.campaign === 'PADDLE_TRANSITION' && r.status === 'sent').length, 5);
+
+  const again = await call(live, { campaign: 'followup', action: 'send', dry_run: false, expect: 0 });
+  assert.equal(again.body.sent, 0); assert.equal(mails.length, 2);
+  assert.equal(again.body.skipped.already_sent, 2);
+});
+
+test('PADDLE_TRANSITION_FOLLOWUP copy: approved text, English, FOUNDER50, no em or en dash', async () => {
+  const mod = await loadEdge('supabase/functions/_shared/campaignPaddleTransition.ts', { exportedModule: true });
+  const m = mod.renderPaddleFollowup({ claimUrl: 'https://promptforgepro.me/pricing?code=FOUNDER50&r=x"y', unsubscribeUrl: 'https://promptforgepro.me/unsubscribe?t=t' });
+  for (const s of [m.subject, m.html, m.text]) { assert.ok(!s.includes('—')); assert.ok(!s.includes('–')); }
+  assert.equal(m.subject, 'Your 50% off Pro is still waiting (until 31 December)');
+  for (const line of [
+    'A couple of weeks ago I wrote to let you know that PromptForge Pro moved to Creem, our new payment provider.',
+    'Your Pro access through Paddle has now ended. Paddle will not charge you anything, and there is nothing you need to cancel.',
+    'If you would like Pro back, your offer is still open: 50% off your first month, €4.50 instead of €9, with the code FOUNDER50. After that it is €9 per month and you can cancel any time. The code is valid until 31 December 2026.',
+    'If you tried to subscribe recently and saw a "Your payment has expired" message, I am sorry. That was a bug on our side and it is fixed now.',
+    'Any questions? Just reply to this email. I read every reply.',
+    'Nuno, PromptForge Pro',
+  ]) assert.ok(m.text.includes(line), line);
+  assert.ok(m.html.includes('lang="en"') && m.html.includes('&amp;r=x&quot;y') && m.html.includes('Get Pro with 50% off'));
+});

@@ -7,6 +7,7 @@ import {
   CheckCircle, XCircle, LayoutDashboard
 } from 'lucide-react';
 import { AdminFraudFlags } from '@/components/admin/AdminFraudFlags';
+import { AdminPaddleFollowup } from '@/components/admin/AdminPaddleFollowup';
 import { AdminOverview, fmtCur, fmtMoney, originLabel, type AdminMetrics, type UserCounts } from '@/components/admin/AdminOverview';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -845,6 +846,7 @@ export default function Admin() {
           {/* Anti-fraud alerts */}
           <TabsContent value="alerts">
             <AdminFraudFlags isEnglish={isEnglish} />
+            <AdminPaddleFollowup isEnglish={isEnglish} />
           </TabsContent>
         </Tabs>
 
