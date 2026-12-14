@@ -152,3 +152,40 @@ test('final review: discount expiry in Unix seconds is converted', () => {
   assert.equal(m.discounts[0].expires_at, '2027-01-01T00:00:00.000Z');
   assert.equal(m.discounts_active, 1);
 });
+
+test('Creem fees stay unavailable when Transaction objects have no fee field (no fixed %)', () => {
+  const m = run({
+    txns: [txn({ id: 't1', type: 'payment', amount: 1900, amount_paid: 1900 })],
+  });
+  assert.equal(m.fees_data_available, false);
+  assert.deepEqual(m.fees_creem_all_time, {});
+  assert.equal(m.paid_txns[0].fee, null);
+  assert.match(m.fees_missing_source, /no platform_fee/);
+  assert.deepEqual(m.revenue_all_time, { EUR: 1900 });
+  assert.deepEqual(m.revenue_all_time_net, { EUR: 1900 });
+});
+
+test('Creem fees sum only from explicit fee fields on every paid txn', () => {
+  const m = run({
+    txns: [
+      txn({ id: 't1', type: 'payment', amount_paid: 1900, platform_fee: 114 }),
+      txn({ id: 't2', type: 'invoice', subscription: 'sub_a', amount_paid: 900, platform_fee: 75 }),
+    ],
+  });
+  assert.equal(m.fees_data_available, true);
+  assert.equal(m.fees_missing_source, null);
+  assert.deepEqual(m.fees_creem_all_time, { EUR: 189 });
+  assert.equal(m.paid_txns.find((t) => t.id === 't1').fee, 114);
+});
+
+test('partial fee coverage refuses totals instead of estimating missing fees', () => {
+  const m = run({
+    txns: [
+      txn({ id: 't1', type: 'payment', amount_paid: 1900, platform_fee: 114 }),
+      txn({ id: 't2', type: 'payment', amount_paid: 900 }),
+    ],
+  });
+  assert.equal(m.fees_data_available, false);
+  assert.deepEqual(m.fees_creem_all_time, {});
+  assert.match(m.fees_missing_source, /Partial/);
+});
