@@ -163,7 +163,7 @@ export default function Learn() {
               </p>
             </div>
             <div className="flex flex-col gap-2 sm:flex-row">
-              <Button asChild variant="outline"><Link to="/checkout">{isEnglish ? 'Buy Prompt Packs' : 'Comprar Prompt Packs'}</Link></Button>
+              <Button asChild variant="outline"><Link to="/pricing?intent=packs">{isEnglish ? 'Buy Prompt Packs' : 'Comprar Prompt Packs'}</Link></Button>
               <Button asChild><Link to="/pricing">{isEnglish ? 'See Pro' : 'Ver Pro'}</Link></Button>
             </div>
           </CardContent>
